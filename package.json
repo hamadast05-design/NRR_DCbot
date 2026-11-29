@@ -5,8 +5,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "deploy:commands": "node src/deploy-commands.js",
-    "prestart": "node scripts/creator-rsshub-diagnostic.js"
+    "deploy:commands": "node src/deploy-commands.js"
   },
   "engines": {
     "node": ">=20"
