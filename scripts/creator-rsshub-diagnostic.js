@@ -9,13 +9,13 @@ async function main() {
     return;
   }
 
-  const url = base.replace(/\\/?$/, '/') + '@' + encodeURIComponent(handle);
+  const url = base.replace(/\/?$/, '/') + '@' + encodeURIComponent(handle);
   console.log('[CreatorFeed][RSSHubProbe] Checking private TikTok feed:', url);
 
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
     const body = await response.text();
-    const titles = [...body.matchAll(/<title>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/title>/gi)]
+    const titles = [...body.matchAll(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/gi)]
       .map(match => match[1].replace(/<[^>]+>/g, '').trim())
       .filter(Boolean);
 
@@ -26,7 +26,7 @@ async function main() {
 
     if (!response.ok) {
       console.warn('[CreatorFeed][RSSHubProbe] Provider responded, but the route returned a non-success status.');
-    } else if (!/xml|rss|atom/i.test(response.headers.get('content-type') || '') && !/<(?:rss|feed)\\b/i.test(body)) {
+    } else if (!/xml|rss|atom/i.test(response.headers.get('content-type') || '') && !/<(?:rss|feed)\b/i.test(body)) {
       console.warn('[CreatorFeed][RSSHubProbe] HTTP succeeded, but the response does not look like an RSS/Atom feed.');
     } else {
       console.log('[CreatorFeed][RSSHubProbe] SUCCESS: RSSHub is reachable and returned feed content.');
