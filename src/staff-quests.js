@@ -191,7 +191,7 @@ async function syncPayoutStatuses(){
 
 async function syncClosedQuestPeriods(guild,today){
  const due=await db.query(
-  "SELECT quest_day::text AS quest_day,user_id,array_agg(quest_id::text ORDER BY quest_id) AS quest_ids FROM staff_quest_assignments WHERE guild_id=$1 AND quest_day<$2 GROUP BY quest_day,user_id HAVING COUNT(*)=3 ORDER BY quest_day,user_id",
+  "SELECT a.quest_day::text AS quest_day,a.user_id,array_agg(a.quest_id::text ORDER BY a.quest_id) AS quest_ids FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.quest_day<$2 AND NOT EXISTS (SELECT 1 FROM crust_staff_quest_periods p WHERE p.period_id='nrr_staff_quest_'||a.guild_id||'_'||a.quest_day::text||'_'||a.user_id) GROUP BY a.quest_day,a.user_id HAVING COUNT(*)=3 ORDER BY a.quest_day,a.user_id",
   [guild.id,today]
  );
  for(const row of due.rows){
