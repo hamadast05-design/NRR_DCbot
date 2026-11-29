@@ -238,13 +238,21 @@ async function sendQuestPeriod(row) {
   }
 
   const body = safeResponseBody(responseText);
-  if (response.status === 200 || response.status === 201 || response.status === 202) {
+  if (response.status >= 200 && response.status < 300) {
     await updateQuestPeriod(row.period_id, {
       status: 'submitted', last_http_status: response.status,
       last_response: JSON.stringify(body), last_error: null,
       next_attempt_at: null, submitted_at: new Date(),
     });
     return { status: 'submitted', duplicate: body.duplicate === true };
+  }
+  if (response.status === 409 && body.duplicate === true) {
+    await updateQuestPeriod(row.period_id, {
+      status: 'submitted', last_http_status: response.status,
+      last_response: JSON.stringify(body), last_error: null,
+      next_attempt_at: null, submitted_at: new Date(),
+    });
+    return { status: 'submitted', duplicate: true };
   }
   if (response.status === 409) {
     await updateQuestPeriod(row.period_id, {
