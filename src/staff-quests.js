@@ -119,6 +119,7 @@ async function migrate(){
  'CREATE TABLE IF NOT EXISTS staff_quest_breaks(id BIGSERIAL PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT \'active\' CHECK(status IN (\'active\',\'ended\')),starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),expires_at TIMESTAMPTZ NOT NULL,started_by TEXT NOT NULL,ended_at TIMESTAMPTZ,ended_by TEXT,end_reason TEXT,expiry_notified_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'+
  'CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_quest_breaks_active ON staff_quest_breaks(guild_id,user_id) WHERE status=\'active\';'
  );
+ await db.query("CREATE TABLE IF NOT EXISTS staff_quest_warning_notifications(period_id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,quest_day DATE NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed')),attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at TIMESTAMPTZ,last_error TEXT,delivered_at TIMESTAMPTZ,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
  await db.query("INSERT INTO staff_quest_settings(key,value) VALUES('crust_warning_reporting_start_day',$1) ON CONFLICT(key) DO NOTHING",[dayKey()]);
  const n=await db.query('SELECT COUNT(*)::int AS n FROM staff_quest_catalogue');
  if(!n.rows[0].n) for(const q of seed) await db.query('INSERT INTO staff_quest_catalogue(name,description,reward,created_by) VALUES($1,$2,$3,$4)',[q[0],q[1],q[2],'system-seed']);
@@ -190,6 +191,26 @@ async function syncPayoutStatuses(){
  for(const row of pending.rows){const status=await crust.getAwardStatus(row.payout_reference_id).catch(()=>null);if(status&&status.status!==row.payout_status)await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE id=$1',[row.id,status.status]);}
 }
 
+async function deliverWarningNotifications(guild){
+ const due=await db.query(
+  "SELECT n.period_id,n.user_id,n.quest_day FROM staff_quest_warning_notifications n JOIN crust_staff_quest_periods p ON p.period_id=n.period_id WHERE n.guild_id=$1 AND n.status='pending' AND p.status='submitted' AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=NOW()) ORDER BY n.quest_day,n.user_id LIMIT 25",
+  [guild.id]
+ );
+ for(const row of due.rows){
+  const claim=await db.query("UPDATE staff_quest_warning_notifications SET status='sending',updated_at=NOW() WHERE period_id=$1 AND status='pending' RETURNING period_id",[row.period_id]);
+  if(!claim.rowCount)continue;
+  try{
+   const user=await client.users.fetch(row.user_id);
+   const day=String(row.quest_day).slice(0,10);
+   const embed=new EmbedBuilder().setColor(0xe67e22).setTitle('◈ Daily Staff Quest Warning').setDescription('Crust has accepted the report for **'+day+'**. No quest was approved during that daily period, so the daily requirement was missed and a warning has been recorded.\n\nIf you believe this is incorrect, please contact an administrator.').addFields({name:'DAILY REQUIREMENT',value:'Complete and receive approval for at least **one** of your three assigned quests each day.',inline:false}).setFooter({text:'NR:R • Daily Community Staff Quests'}).setTimestamp(new Date());
+   await user.send({embeds:[embed],allowedMentions:{parse:[]}});
+   await db.query("UPDATE staff_quest_warning_notifications SET status='sent',delivered_at=NOW(),last_error=NULL,updated_at=NOW() WHERE period_id=$1",[row.period_id]);
+  }catch(error){
+   const failed=await db.query("UPDATE staff_quest_warning_notifications SET attempts=attempts+1,status=CASE WHEN attempts+1>=5 THEN 'failed' ELSE 'pending' END,next_attempt_at=CASE WHEN attempts+1>=5 THEN NULL ELSE NOW()+INTERVAL '15 minutes' END,last_error=$2,updated_at=NOW() WHERE period_id=$1 RETURNING status,attempts",[row.period_id,String(error?.message||error).slice(0,1000)]);
+   console.warn('[Staff Quests] Warning DM delivery '+failed.rows[0]?.status+' for '+row.user_id+' ('+row.quest_day+'): '+(error?.message||error));
+  }
+ }
+}
 async function syncClosedQuestPeriods(guild,today){
  const due=await db.query(
   "SELECT a.quest_day::text AS quest_day,a.user_id,array_agg(a.quest_id::text ORDER BY a.quest_id) AS quest_ids FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.quest_day >= (SELECT value::date FROM staff_quest_settings WHERE key='crust_warning_reporting_start_day') AND a.quest_day<$2 AND NOT EXISTS (SELECT 1 FROM crust_staff_quest_periods p WHERE p.period_id='nrr_staff_quest_'||a.guild_id||'_'||a.quest_day::text||'_'||a.user_id) GROUP BY a.quest_day,a.user_id HAVING COUNT(*)=3 ORDER BY a.quest_day,a.user_id",
@@ -210,6 +231,7 @@ async function syncClosedQuestPeriods(guild,today){
   const completedSet=new Set(completed.rows.map(x=>x.quest_id));
   const completedQuestIds=row.quest_ids.filter(id=>completedSet.has(id));
   const periodId='nrr_staff_quest_'+guild.id+'_'+row.quest_day+'_'+row.user_id;
+  if(completedQuestIds.length===0)await db.query("INSERT INTO staff_quest_warning_notifications(period_id,guild_id,user_id,quest_day) VALUES($1,$2,$3,$4) ON CONFLICT(period_id) DO NOTHING",[periodId,guild.id,row.user_id,row.quest_day]);
   try{
    const result=await crust.reportQuestPeriod({
     discordUserId:String(row.user_id),
@@ -232,7 +254,7 @@ async function tick(){
  try {
  const g=client?.guilds.cache.get(config.staffGuildId);if(!g)return;const d=dayKey();
  await db.query("UPDATE staff_quest_assignments SET status='expired',updated_at=NOW() WHERE guild_id=$1 AND quest_day<$2 AND status IN ('assigned','pending_review')",[g.id,d]);
- await expireStaffBreaks(g);await generate(g);await recoverPendingReviews();await processPendingPayouts();await syncPayoutStatuses();await syncClosedQuestPeriods(g,d);
+ await expireStaffBreaks(g);await generate(g);await recoverPendingReviews();await processPendingPayouts();await syncPayoutStatuses();await syncClosedQuestPeriods(g,d);await deliverWarningNotifications(g);
  } finally { schedulerRunning=false; }
 }
 async function postReview(id){
