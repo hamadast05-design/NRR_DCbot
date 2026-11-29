@@ -29,7 +29,6 @@ const noamAI = require('./noam-ai');
 const crustStaffPoints = require('./crust');
 const staffQuests = require('./staff-quests');
 const nr3Broadcast = require('./nr3-broadcast');
-const creatorProgram = require('./creator-program');
 const { registerApplicationCommands } = require('./command-registration');
 
 validate();
@@ -123,8 +122,6 @@ client.once(Events.ClientReady, async readyClient => {
   try {
     await registerApplicationCommands();
     await db.migrate();
-    await creatorProgram.migrate();
-    creatorProgram.start(readyClient);
     await crustStaffPoints.migrate();
     crustStaffPoints.startRetryWorker();
     await staffQuests.initialize(readyClient);
