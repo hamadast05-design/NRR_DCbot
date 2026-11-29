@@ -45,6 +45,12 @@ const dayKey = () => new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric'
 const admin = i => Boolean(i.memberPermissions?.has(PermissionFlagsBits.Administrator));
 const v2 = (c,ephemeral=false) => ({components:[c],flags:MessageFlags.IsComponentsV2|(ephemeral?MessageFlags.Ephemeral:0),allowedMentions:{parse:[]}});
 const resetTimestamp=day=>{const [y,m,d]=String(day||dayKey()).slice(0,10).split('-').map(Number);return Math.floor(Date.UTC(y,m-1,d+1,-3,0,0)/1000);};
+
+const periodBounds=day=>{
+ const [y,m,d]=String(day).slice(0,10).split('-').map(Number);
+ const startsAt=Date.UTC(y,m-1,d,-3,0,0,0);
+ return {startsAt,endsAt:Date.UTC(y,m-1,d+1,-3,0,0,0)};
+};
 const preferenceLabels={dm:'Daily quest DMs',none:'Daily quest notifications disabled',ping:'Temporary server pings in the quest panel'};
 async function getNotificationPreference(g,u){const r=await db.query('SELECT preference FROM staff_quest_notification_preferences WHERE guild_id=$1 AND user_id=$2',[g,u]);return r.rows[0]?.preference||'dm';}
 async function setNotificationPreference(g,u,p){await db.query('INSERT INTO staff_quest_notification_preferences(guild_id,user_id,preference) VALUES($1,$2,$3) ON CONFLICT(guild_id,user_id) DO UPDATE SET preference=EXCLUDED.preference,updated_at=NOW()',[g,u,p]);}
@@ -182,12 +188,50 @@ async function syncPayoutStatuses(){
  const pending=await db.query("SELECT id,payout_reference_id FROM staff_quest_submissions WHERE status='approved' AND payout_reference_id IS NOT NULL AND payout_status IN ('pending','retry','processing') ORDER BY id DESC LIMIT 100");
  for(const row of pending.rows){const status=await crust.getAwardStatus(row.payout_reference_id).catch(()=>null);if(status&&status.status!==row.payout_status)await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE id=$1',[row.id,status.status]);}
 }
+
+async function syncClosedQuestPeriods(guild,today){
+ const due=await db.query(
+  "SELECT quest_day::text AS quest_day,user_id,array_agg(quest_id::text ORDER BY quest_id) AS quest_ids FROM staff_quest_assignments WHERE guild_id=$1 AND quest_day<$2 GROUP BY quest_day,user_id HAVING COUNT(*)=3 ORDER BY quest_day,user_id",
+  [guild.id,today]
+ );
+ for(const row of due.rows){
+  const {startsAt,endsAt}=periodBounds(row.quest_day);
+  // Let any evidence submitted before the deadline finish review before freezing this report.
+  const unresolved=await db.query(
+   "SELECT 1 FROM staff_quest_submissions s JOIN staff_quest_assignments a ON a.id=s.assignment_id WHERE a.guild_id=$1 AND a.quest_day=$2 AND a.user_id=$3 AND s.submitted_at<to_timestamp($4::double precision/1000.0) AND s.status='pending' LIMIT 1",
+   [guild.id,row.quest_day,row.user_id,endsAt]
+  );
+  if(unresolved.rowCount)continue;
+  const completed=await db.query(
+   "SELECT DISTINCT a.quest_id::text AS quest_id FROM staff_quest_assignments a JOIN staff_quest_submissions s ON s.assignment_id=a.id WHERE a.guild_id=$1 AND a.quest_day=$2 AND a.user_id=$3 AND s.status='approved' AND s.submitted_at<to_timestamp($4::double precision/1000.0)",
+   [guild.id,row.quest_day,row.user_id,endsAt]
+  );
+  const completedSet=new Set(completed.rows.map(x=>x.quest_id));
+  const completedQuestIds=row.quest_ids.filter(id=>completedSet.has(id));
+  const periodId='nrr_staff_quest_'+guild.id+'_'+row.quest_day+'_'+row.user_id;
+  try{
+   const result=await crust.reportQuestPeriod({
+    discordUserId:String(row.user_id),
+    periodId,
+    startsAt,
+    endsAt,
+    questIds:row.quest_ids,
+    completedQuestIds,
+   });
+   if(!['submitted','retry_scheduled'].includes(result?.status)){
+    console.warn('[Staff Quests] Crust quest-period report for '+row.user_id+' ('+row.quest_day+') returned '+(result?.status||'unknown')+'.');
+   }
+  }catch(error){
+   console.error('[Staff Quests] Could not queue Crust quest-period report for '+row.user_id+' ('+row.quest_day+'):',error.message);
+  }
+ }
+}
 async function tick(){
  if(schedulerRunning)return;schedulerRunning=true;
  try {
  const g=client?.guilds.cache.get(config.staffGuildId);if(!g)return;const d=dayKey();
  await db.query("UPDATE staff_quest_assignments SET status='expired',updated_at=NOW() WHERE guild_id=$1 AND quest_day<$2 AND status IN ('assigned','pending_review')",[g.id,d]);
- await expireStaffBreaks(g);await generate(g);await recoverPendingReviews();await processPendingPayouts();await syncPayoutStatuses();
+ await expireStaffBreaks(g);await generate(g);await recoverPendingReviews();await processPendingPayouts();await syncPayoutStatuses();await syncClosedQuestPeriods(g,d);
  } finally { schedulerRunning=false; }
 }
 async function postReview(id){
