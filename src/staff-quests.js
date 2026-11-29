@@ -119,6 +119,7 @@ async function migrate(){
  'CREATE TABLE IF NOT EXISTS staff_quest_breaks(id BIGSERIAL PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT \'active\' CHECK(status IN (\'active\',\'ended\')),starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),expires_at TIMESTAMPTZ NOT NULL,started_by TEXT NOT NULL,ended_at TIMESTAMPTZ,ended_by TEXT,end_reason TEXT,expiry_notified_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'+
  'CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_quest_breaks_active ON staff_quest_breaks(guild_id,user_id) WHERE status=\'active\';'
  );
+ await db.query("INSERT INTO staff_quest_settings(key,value) VALUES('crust_warning_reporting_start_day',$1) ON CONFLICT(key) DO NOTHING",[dayKey()]);
  const n=await db.query('SELECT COUNT(*)::int AS n FROM staff_quest_catalogue');
  if(!n.rows[0].n) for(const q of seed) await db.query('INSERT INTO staff_quest_catalogue(name,description,reward,created_by) VALUES($1,$2,$3,$4)',[q[0],q[1],q[2],'system-seed']);
 }
@@ -191,7 +192,7 @@ async function syncPayoutStatuses(){
 
 async function syncClosedQuestPeriods(guild,today){
  const due=await db.query(
-  "SELECT a.quest_day::text AS quest_day,a.user_id,array_agg(a.quest_id::text ORDER BY a.quest_id) AS quest_ids FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.quest_day<$2 AND NOT EXISTS (SELECT 1 FROM crust_staff_quest_periods p WHERE p.period_id='nrr_staff_quest_'||a.guild_id||'_'||a.quest_day::text||'_'||a.user_id) GROUP BY a.quest_day,a.user_id HAVING COUNT(*)=3 ORDER BY a.quest_day,a.user_id",
+  "SELECT a.quest_day::text AS quest_day,a.user_id,array_agg(a.quest_id::text ORDER BY a.quest_id) AS quest_ids FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.quest_day >= (SELECT value::date FROM staff_quest_settings WHERE key='crust_warning_reporting_start_day') AND a.quest_day<$2 AND NOT EXISTS (SELECT 1 FROM crust_staff_quest_periods p WHERE p.period_id='nrr_staff_quest_'||a.guild_id||'_'||a.quest_day::text||'_'||a.user_id) GROUP BY a.quest_day,a.user_id HAVING COUNT(*)=3 ORDER BY a.quest_day,a.user_id",
   [guild.id,today]
  );
  for(const row of due.rows){
