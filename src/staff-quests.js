@@ -193,11 +193,11 @@ async function syncPayoutStatuses(){
 
 async function deliverWarningNotifications(guild){
  const due=await db.query(
-  "SELECT n.period_id,n.user_id,n.quest_day FROM staff_quest_warning_notifications n JOIN crust_staff_quest_periods p ON p.period_id=n.period_id WHERE n.guild_id=$1 AND n.status='pending' AND p.status='submitted' AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=NOW()) ORDER BY n.quest_day,n.user_id LIMIT 25",
+  "SELECT n.period_id,n.user_id,n.quest_day::text AS quest_day FROM staff_quest_warning_notifications n JOIN crust_staff_quest_periods p ON p.period_id=n.period_id WHERE n.guild_id=$1 AND (n.status='pending' OR (n.status='sending' AND n.updated_at<NOW()-INTERVAL '5 minutes')) AND p.status='submitted' AND (n.next_attempt_at IS NULL OR n.next_attempt_at<=NOW()) ORDER BY n.quest_day,n.user_id LIMIT 25",
   [guild.id]
  );
  for(const row of due.rows){
-  const claim=await db.query("UPDATE staff_quest_warning_notifications SET status='sending',updated_at=NOW() WHERE period_id=$1 AND status='pending' RETURNING period_id",[row.period_id]);
+  const claim=await db.query("UPDATE staff_quest_warning_notifications SET status='sending',updated_at=NOW() WHERE period_id=$1 AND (status='pending' OR (status='sending' AND updated_at<NOW()-INTERVAL '5 minutes')) RETURNING period_id",[row.period_id]);
   if(!claim.rowCount)continue;
   try{
    const user=await client.users.fetch(row.user_id);
