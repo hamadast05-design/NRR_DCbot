@@ -190,128 +190,7 @@ async function updateQuestPeriod(periodId, fields) {
   const values = [periodId];
   for (const [column, value] of Object.entries(fields)) {
     values.push(value);
-    assignments.push(column + ' = 
-  if (workerRunning) return;
-  workerRunning = true;
-  try {
-    const due = await db.query(
-      "SELECT reference_id FROM crust_staff_point_awards WHERE status IN ('pending', 'retry') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY created_at ASC LIMIT $1",
-      [BATCH_SIZE]
-    );
-    for (const row of due.rows) await processAward(row.reference_id);
-    const duePeriods = await db.query(
-      "SELECT period_id FROM crust_staff_quest_periods WHERE status IN ('pending', 'retry') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY created_at ASC LIMIT $1",
-      [BATCH_SIZE]
-    );
-    for (const row of duePeriods.rows) await processQuestPeriod(row.period_id);
-  } catch (error) {
-    console.error('[Crust] Retry worker failed:', error?.message || error);
-  } finally { workerRunning = false; }
-}
-
-async function migrate() {
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS crust_staff_point_awards (
-      reference_id TEXT PRIMARY KEY,
-      discord_user_id TEXT NOT NULL,
-      amount INTEGER NOT NULL CHECK (amount BETWEEN 1 AND 100000),
-      reason TEXT NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
-      raw_body TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'processing', 'retry', 'awarded', 'failed', 'conflict')),
-      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
-      next_attempt_at TIMESTAMPTZ,
-      last_http_status INTEGER,
-      last_response JSONB,
-      last_error TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      awarded_at TIMESTAMPTZ
-    );
-    CREATE INDEX IF NOT EXISTS idx_crust_staff_point_awards_retry
-      ON crust_staff_point_awards(status, next_attempt_at, created_at)
-      WHERE status IN ('pending', 'retry');
-
-    CREATE TABLE IF NOT EXISTS crust_staff_quest_periods (
-      period_id TEXT PRIMARY KEY,
-      discord_user_id TEXT NOT NULL,
-      raw_body TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'processing', 'retry', 'submitted', 'failed', 'conflict')),
-      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
-      next_attempt_at TIMESTAMPTZ,
-      last_http_status INTEGER,
-      last_response JSONB,
-      last_error TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      submitted_at TIMESTAMPTZ
-    );
-    CREATE INDEX IF NOT EXISTS idx_crust_staff_quest_periods_retry
-      ON crust_staff_quest_periods(status, next_attempt_at, created_at)
-      WHERE status IN ('pending', 'retry');
-    UPDATE crust_staff_quest_periods
-    SET status = 'retry', next_attempt_at = NOW(), updated_at = NOW(),
-        last_error = COALESCE(last_error, 'Recovered after an interrupted bot process.')
-    WHERE status = 'processing';
-
-    CREATE TABLE IF NOT EXISTS crust_staff_point_test_audits (
-      test_id UUID PRIMARY KEY,
-      actor_id TEXT NOT NULL,
-      recipient_id TEXT NOT NULL,
-      amount INTEGER NOT NULL DEFAULT 1 CHECK (amount = 1),
-      reference_id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL DEFAULT 'pending',
-      result JSONB,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    UPDATE crust_staff_point_awards
-    SET status = 'retry', next_attempt_at = NOW(), updated_at = NOW(),
-        last_error = COALESCE(last_error, 'Recovered after an interrupted bot process.')
-    WHERE status = 'processing';
-  `);
-}
-
-function startRetryWorker() {
-  if (retryTimer) return;
-  if (!SECRET) {
-    console.warn('[Crust] Staff Points integration is disabled: STAFF_POINTS_API_SECRET is missing.');
-    return;
-  }
-  try { assertConfiguration(); }
-  catch (error) {
-    console.error('[Crust] Staff Points integration is disabled:', error.message);
-    return;
-  }
-  retryPendingAwards();
-  retryTimer = setInterval(retryPendingAwards, RETRY_INTERVAL_MS);
-  retryTimer.unref?.();
-  console.log('[Crust] Staff Points retry worker started.');
-}
-
-function stopRetryWorker() {
-  if (retryTimer) clearInterval(retryTimer);
-  retryTimer = null;
-}
-
-async function retryAward(referenceId) {
-  const result = await db.query("UPDATE crust_staff_point_awards SET status = 'retry', attempt_count = 0, next_attempt_at = NOW(), last_error = NULL, updated_at = NOW() WHERE reference_id = $1 AND status = 'failed' RETURNING reference_id", [referenceId]);
-  if (!result.rowCount) return getAwardStatus(referenceId);
-  await retryPendingAwards();
-  return getAwardStatus(referenceId);
-}
-
-async function getAwardStatus(referenceId) {
-  const result = await db.query(
-    'SELECT reference_id, discord_user_id, amount, reason, status, attempt_count, last_http_status, last_error, created_at, updated_at, awarded_at FROM crust_staff_point_awards WHERE reference_id = $1',
-    [referenceId]
-  );
-  return result.rows[0] || null;
-}
-
-module.exports = { migrate, awardStaffPoints, reportQuestPeriod, getAwardStatus, retryAward, retryPendingAwards, startRetryWorker, stopRetryWorker };
- + values.length);
+    assignments.push(column + ' = $' + values.length);
   }
   assignments.push('updated_at = NOW()');
   await db.query('UPDATE crust_staff_quest_periods SET ' + assignments.join(', ') + ' WHERE period_id = $1', values);
@@ -451,6 +330,11 @@ async function retryPendingAwards() {
       [BATCH_SIZE]
     );
     for (const row of due.rows) await processAward(row.reference_id);
+    const duePeriods = await db.query(
+      "SELECT period_id FROM crust_staff_quest_periods WHERE status IN ('pending', 'retry') AND (next_attempt_at IS NULL OR next_attempt_at <= NOW()) ORDER BY created_at ASC LIMIT $1",
+      [BATCH_SIZE]
+    );
+    for (const row of duePeriods.rows) await processQuestPeriod(row.period_id);
   } catch (error) {
     console.error('[Crust] Retry worker failed:', error?.message || error);
   } finally { workerRunning = false; }
@@ -478,6 +362,29 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS idx_crust_staff_point_awards_retry
       ON crust_staff_point_awards(status, next_attempt_at, created_at)
       WHERE status IN ('pending', 'retry');
+
+    CREATE TABLE IF NOT EXISTS crust_staff_quest_periods (
+      period_id TEXT PRIMARY KEY,
+      discord_user_id TEXT NOT NULL,
+      raw_body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'processing', 'retry', 'submitted', 'failed', 'conflict')),
+      attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+      next_attempt_at TIMESTAMPTZ,
+      last_http_status INTEGER,
+      last_response JSONB,
+      last_error TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      submitted_at TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS idx_crust_staff_quest_periods_retry
+      ON crust_staff_quest_periods(status, next_attempt_at, created_at)
+      WHERE status IN ('pending', 'retry');
+    UPDATE crust_staff_quest_periods
+    SET status = 'retry', next_attempt_at = NOW(), updated_at = NOW(),
+        last_error = COALESCE(last_error, 'Recovered after an interrupted bot process.')
+    WHERE status = 'processing';
 
     CREATE TABLE IF NOT EXISTS crust_staff_point_test_audits (
       test_id UUID PRIMARY KEY,
