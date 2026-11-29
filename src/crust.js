@@ -534,4 +534,4 @@ async function getAwardStatus(referenceId) {
   return result.rows[0] || null;
 }
 
-module.exports = { migrate, awardStaffPoints, getAwardStatus, retryAward, retryPendingAwards, startRetryWorker, stopRetryWorker };
+module.exports = { migrate, awardStaffPoints, reportQuestPeriod, getAwardStatus, retryAward, retryPendingAwards, startRetryWorker, stopRetryWorker };
