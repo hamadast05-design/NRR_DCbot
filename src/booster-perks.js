@@ -4,6 +4,8 @@ const sharp=require('sharp');
 const db=require('./db');
 const {config}=require('./config');
 const {isSuperuser}=require('./access');
+const BOOSTER_PERKS_ROLE_ID='1566684707377119232';
+function hasBoosterPerksRole(m){return Boolean(m?.roles?.cache?.has?.(BOOSTER_PERKS_ROLE_ID)||(Array.isArray(m?.roles)&&m.roles.includes(BOOSTER_PERKS_ROLE_ID)));}
 const PREFIX='booster:';
 const commands=[
  new SlashCommandBuilder().setName('booster-perks').setDescription('View your NRR booster customization perks.'),
@@ -38,9 +40,20 @@ async function ensureSuperuserSession(m){
  await db.query("INSERT INTO nrr_booster_perk_accounts(guild_id,user_id,session_id,boost_started_at,emoji_used,sticker_used,eligible,access_type) VALUES($1,$2,$3,NOW(),0,0,TRUE,'superuser') ON CONFLICT(guild_id,user_id) DO UPDATE SET session_id=EXCLUDED.session_id,boost_started_at=NOW(),emoji_used=0,sticker_used=0,eligible=TRUE,access_type='superuser',updated_at=NOW()",
  [m.guild.id,m.id,crypto.randomUUID()]);
 }
+async function ensureRoleSession(m){
+ const current=await getAccount(m.guild.id,m.id);
+ if(current&&current.eligible&&current.access_type==='role')return;
+ if(current&&current.eligible)await cleanup(m.guild,m.id,current.access_type);
+ await db.query("INSERT INTO nrr_booster_perk_accounts(guild_id,user_id,session_id,boost_started_at,emoji_used,sticker_used,eligible,access_type) VALUES($1,$2,$3,NOW(),0,0,TRUE,'role') ON CONFLICT(guild_id,user_id) DO UPDATE SET session_id=EXCLUDED.session_id,boost_started_at=NOW(),emoji_used=0,sticker_used=0,eligible=TRUE,access_type='role',updated_at=NOW()",[m.guild.id,m.id,crypto.randomUUID()]);
+}
+async function endRoleSession(m){
+ await db.query("UPDATE nrr_booster_perk_accounts SET eligible=FALSE,updated_at=NOW() WHERE guild_id=$1 AND user_id=$2 AND access_type='role'",[m.guild.id,m.id]);
+ await cleanup(m.guild,m.id,'role');
+}
 async function ensureAccess(m){
  if(!m)return null;
  if(isSuperuser(m)){await ensureSuperuserSession(m);return 'superuser';}
+ if(hasBoosterPerksRole(m)){await ensureRoleSession(m);return 'role';}
  if(isBooster(m)){await startSession(m);return 'booster';}
  return null;
 }
@@ -55,9 +68,9 @@ async function deleteAsset(g,row){
 async function cleanup(g,u,accessType='booster'){const r=await db.query("SELECT * FROM nrr_booster_perk_assets WHERE guild_id=$1 AND user_id=$2 AND access_type=$3 AND status IN ('active','cleanup_pending')",[g.id,u,accessType]);for(const row of r.rows)await deleteAsset(g,row);}
 async function endSession(m){await db.query("UPDATE nrr_booster_perk_accounts SET eligible=FALSE,updated_at=NOW() WHERE guild_id=$1 AND user_id=$2 AND access_type='booster'",[m.guild.id,m.id]);await cleanup(m.guild,m.id,'booster');}
 async function retryCleanup(g){if(!g||g.id!==targetGuild())return;const p=await db.query("SELECT * FROM nrr_booster_perk_assets WHERE guild_id=$1 AND access_type='booster' AND status='cleanup_pending' ORDER BY id LIMIT 50",[g.id]);for(const row of p.rows)await deleteAsset(g,row);}
-async function syncGuild(g,members){if(!g||g.id!==targetGuild())return;members=members||await g.members.fetch();for(const m of members.values()){if(isSuperuser(m))await ensureSuperuserSession(m);else if(isBooster(m))await startSession(m);else{const a=await getAccount(g.id,m.id);if(a&&a.eligible&&a.access_type!=='superuser')await endSession(m);}}await retryCleanup(g);}
-async function onMemberUpdate(oldM,newM){if(!newM.guild||newM.guild.id!==targetGuild())return;if(isSuperuser(newM)){await ensureSuperuserSession(newM);return;}const before=oldM.premiumSince?oldM.premiumSince.getTime():null,after=newM.premiumSince?newM.premiumSince.getTime():null;if(before===after)return;if(after)await startSession(newM);else if(before)await endSession(newM);}
-async function onMemberRemove(m){if(m.guild&&m.guild.id===targetGuild()&&!isSuperuser(m))await endSession(m);}
+async function syncGuild(g,members){if(!g||g.id!==targetGuild())return;members=members||await g.members.fetch();for(const m of members.values()){if(isSuperuser(m))await ensureSuperuserSession(m);else if(hasBoosterPerksRole(m))await ensureRoleSession(m);else if(isBooster(m))await startSession(m);else{const a=await getAccount(g.id,m.id);if(a&&a.eligible&&a.access_type==='role')await endRoleSession(m);else if(a&&a.eligible&&a.access_type==='booster')await endSession(m);}}await retryCleanup(g);}
+async function onMemberUpdate(oldM,newM){if(!newM.guild||newM.guild.id!==targetGuild())return;if(isSuperuser(newM)){await ensureSuperuserSession(newM);return;}if(hasBoosterPerksRole(newM)){await ensureRoleSession(newM);return;}const before=oldM.premiumSince?oldM.premiumSince.getTime():null,after=newM.premiumSince?newM.premiumSince.getTime():null;const oldRole=hasBoosterPerksRole(oldM);if(oldRole)await endRoleSession(newM);if(before===after){if(after)await startSession(newM);return;}if(after)await startSession(newM);else if(before)await endSession(newM);}
+async function onMemberRemove(m){if(m.guild&&m.guild.id===targetGuild()&&!isSuperuser(m)){const a=await getAccount(m.guild.id,m.id);if(a?.access_type==='role')await endRoleSession(m);else await endSession(m);}}
 async function reserve(g,u,type){const col=type==='emoji'?'emoji_used':'sticker_used',limit=type==='emoji'?2:1;const r=await db.query('UPDATE nrr_booster_perk_accounts SET '+col+'='+col+'+1 WHERE guild_id=$1 AND user_id=$2 AND eligible=TRUE AND '+col+'<$3 RETURNING session_id,'+col+',access_type',[g,u,limit]);if(r.rowCount)return{ok:true,session:r.rows[0].session_id,used:r.rows[0][col],accessType:r.rows[0].access_type};const a=await getAccount(g,u);return{ok:false,reason:a&&a.eligible?'limit':'booster'};}
 async function release(g,u,type,s){const col=type==='emoji'?'emoji_used':'sticker_used';await db.query('UPDATE nrr_booster_perk_accounts SET '+col+'=GREATEST(0,'+col+'-1) WHERE guild_id=$1 AND user_id=$2 AND session_id=$3 AND eligible=TRUE',[g,u,s]);}
 function validName(n,t){const s=String(n||'').trim();return /^[A-Za-z0-9_]{2,}$/.test(s)&&s.length<=(t==='emoji'?32:30);}
