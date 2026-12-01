@@ -115,6 +115,6 @@ Use one stable, unique `referenceId` per approved quest submission. Never create
 - Interrupted `processing` records are recovered to the retry queue on the next startup.
 - Reward records and their response/error metadata are retained in PostgreSQL. Use `crust.getAwardStatus(referenceId)` to inspect a reward from the future quest review/admin workflow.
 
-The current repository does not yet contain the Daily Community Staff Quests feature or its approval handler. This API client is the reusable integration layer; call it from that handler when the quest workflow is added. It is deliberately not connected to the unrelated Event Submission feature, to avoid awarding Staff Points for contest submissions.
+The Daily Community Staff Quests workflow uses this client for approved quest rewards. The integration is currently gated by `STAFF_QUESTS_ENABLED`; when the flag is false, quest awards and retry processing are paused while existing ledger records remain intact. The client is not connected to unrelated Event Submission features.
 
 Do not test against a real staff member without authorization: a successful request changes their live Crust balance. Use a Crust-provided test recipient or obtain approval for a controlled low-value test first.
