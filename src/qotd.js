@@ -111,8 +111,8 @@ async function setChannel(message, channelId) {
 async function onButton(i) {
   const [, action, id] = i.customId.split(':');
   if (action === 'open') {
-    const count = await countMessages(i.guildId, i.user.id);
-    if (count < 20) return i.reply({ content:'Sorry! In order to submit your Qotd, you must have sent **20 messages** today. Currently you have **' + count + '** messages sent today.', ephemeral:true });
+    // Opening a modal must be the initial interaction response. Check eligibility
+    // after the user submits the form, once the modal interaction can be deferred.
     return i.showModal(submissionModal());
   }
   if (!isManager(i)) return i.reply({ content:'❌ You do not have permission to review QOTD submissions.', ephemeral:true });
@@ -153,31 +153,37 @@ async function onButton(i) {
 async function onModalUnsafe(i) {
   const [, action, id] = i.customId.split(':');
   if (action === 'finalsubmit') {
-    if (!isManager(i)) return i.reply({content:'❌ You do not have permission.',ephemeral:true});
+    if (!isManager(i)) return i.editReply({content:'❌ You do not have permission.',ephemeral:true});
     const r = await db.query('SELECT * FROM nrr_qotd_submissions WHERE id=$1 AND guild_id=$2',[id,i.guildId]);
-    const row=r.rows[0]; if(!row || row.status!=='pending') return i.reply({content:'Submission is no longer pending.',ephemeral:true});
+    const row=r.rows[0]; if(!row || row.status!=='pending') return i.editReply({content:'Submission is no longer pending.',ephemeral:true});
     const question=i.fields.getTextInputValue('question').trim();
     const lines=i.fields.getTextInputValue('answers').split('\n').map(x=>x.trim()).filter(Boolean);
-    if(!question || lines.length<2 || lines.length>3) return i.reply({content:'Provide a question and 2–3 answer lines.',ephemeral:true});
+    if(!question || lines.length<2 || lines.length>3) return i.editReply({content:'Provide a question and 2–3 answer lines.',ephemeral:true});
     const emojis=[],answers=[];
-    for(const line of lines){const p=line.match(/^(.+?)\s*:-\s*(.+)$/);if(!p)return i.reply({content:'Use the format emoji :- answer on every line.',ephemeral:true});emojis.push(p[1].trim());answers.push(p[2].trim());}
+    for(const line of lines){const p=line.match(/^(.+?)\s*:-\s*(.+)$/);if(!p)return i.editReply({content:'Use the format emoji :- answer on every line.',ephemeral:true});emojis.push(p[1].trim());answers.push(p[2].trim());}
     await db.query('UPDATE nrr_qotd_submissions SET question=$2,answers=$3::jsonb,emojis=$4::jsonb WHERE id=$1',[id,question,JSON.stringify(answers),JSON.stringify(emojis)]);
-    return i.reply({content:'✅ Final QOTD message updated. The review panel is ready for approval.',ephemeral:true});
+    return i.editReply({content:'✅ Final QOTD message updated. The review panel is ready for approval.',ephemeral:true});
   }
   const isEdit = id !== 'new';
-  if (isEdit && !isManager(i)) return i.reply({content:'❌ You do not have permission to edit this submission.',ephemeral:true});
+  if (isEdit && !isManager(i)) return i.editReply({content:'❌ You do not have permission to edit this submission.',ephemeral:true});
   const question=i.fields.getTextInputValue('question').trim();
   const answers=i.fields.getTextInputValue('answers').split('\n').map(x=>x.trim()).filter(Boolean);
   const emojis=[1,2,3].map(n=>i.fields.getTextInputValue('emoji'+n).trim());
-  if(!question || answers.length<2 || answers.length>3) return i.reply({content:'Please provide a question and 2–3 answer options, each on its own line.',ephemeral:true});
-  if(!oneEmoji(emojis[0]) || !oneEmoji(emojis[1])) return i.reply({content:'Please provide one valid emoji for each of the first two answers.',ephemeral:true});
-  if(answers.length===3 && !oneEmoji(emojis[2])) return i.reply({content:'Because you provided a third answer, you must also provide its emoji.',ephemeral:true});
+  if(!question || answers.length<2 || answers.length>3) return i.editReply({content:'Please provide a question and 2–3 answer options, each on its own line.',ephemeral:true});
+  if(!oneEmoji(emojis[0]) || !oneEmoji(emojis[1])) return i.editReply({content:'Please provide one valid emoji for each of the first two answers.',ephemeral:true});
+  if (!isEdit) {
+    const count = await countMessages(i.guildId, i.user.id);
+    if (count < 20) {
+      return i.editReply({content:'Sorry! In order to submit your QOTD, you must have sent **20 messages** today. Currently you have **' + count + '** messages sent today.',ephemeral:true});
+    }
+  }
+  if(answers.length===3 && !oneEmoji(emojis[2])) return i.editReply({content:'Because you provided a third answer, you must also provide its emoji.',ephemeral:true});
   while(emojis.length>answers.length) emojis.pop();
   if(isEdit) {
     await db.query(`UPDATE nrr_qotd_submissions SET question=$2,answers=$3::jsonb,emojis=$4::jsonb
       WHERE id=$1 AND status='pending'`,[id,question,JSON.stringify(answers),JSON.stringify(emojis)]);
     const r=await db.query('SELECT * FROM nrr_qotd_submissions WHERE id=$1',[id]);
-    await i.reply({content:'✅ Submission updated.',ephemeral:true});
+    await i.editReply({content:'✅ Submission updated.',ephemeral:true});
     const row=r.rows[0]; const c=await i.client.channels.fetch(row.review_channel_id).catch(()=>null);
     const m=await c?.messages.fetch(row.review_message_id).catch(()=>null);
     if(m) await m.edit({embeds:[reviewEmbed(row)],components:reviewButtons(id)});
@@ -189,7 +195,7 @@ async function onModalUnsafe(i) {
   const review=await i.client.channels.fetch(REVIEW_CHANNEL_ID).catch(()=>null);
   if(!review?.isTextBased()) {
     await db.query("UPDATE nrr_qotd_submissions SET status='failed' WHERE id=$1",[row.id]);
-    return i.reply({content:'❌ The QOTD review channel is unavailable. Please contact an administrator.',ephemeral:true});
+    return i.editReply({content:'❌ The QOTD review channel is unavailable. Please contact an administrator.',ephemeral:true});
   }
   let msg;
   try {
@@ -197,13 +203,16 @@ async function onModalUnsafe(i) {
   } catch (error) {
     console.error('QOTD review channel delivery failed:', {channelId:REVIEW_CHANNEL_ID,submissionId:row.id,error:error?.stack||error});
     await db.query("UPDATE nrr_qotd_submissions SET status='failed' WHERE id=$1",[row.id]).catch(()=>{});
-    return i.reply({content:'❌ Your submission was saved, but I could not deliver it to the private review channel. Please notify an administrator to check the bot permissions there.',ephemeral:true});
+    return i.editReply({content:'❌ Your submission was saved, but I could not deliver it to the private review channel. Please notify an administrator to check the bot permissions there.',ephemeral:true});
   }
   await db.query('UPDATE nrr_qotd_submissions SET review_channel_id=$2,review_message_id=$3 WHERE id=$1',[row.id,review.id,msg.id]);
-  return i.reply({content:'✅ Your QOTD submission has been sent to the managers for review.',ephemeral:true});
+  return i.editReply({content:'✅ Your QOTD submission has been sent to the managers for review.',ephemeral:true});
 }
 async function onModal(i) {
   try {
+    // Acknowledge the modal immediately so database/channel latency cannot
+    // cause Discord's interaction timeout while the submission is processed.
+    await i.deferReply({ephemeral:true});
     return await onModalUnsafe(i);
   } catch (error) {
     console.error('QOTD modal submission failed:', {
@@ -213,7 +222,7 @@ async function onModal(i) {
       error: error?.stack || error
     });
     const payload = {content:'❌ Your QOTD submission could not be processed. Please try again in a moment; the issue has been logged for administrators.',ephemeral:true};
-    if (i.replied || i.deferred) return i.followUp(payload).catch(()=>{});
+    if (i.deferred || i.replied) return i.editReply(payload).catch(()=>{});
     return i.reply(payload).catch(()=>{});
   }
 }
