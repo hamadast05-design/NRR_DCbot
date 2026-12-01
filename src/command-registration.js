@@ -1,7 +1,7 @@
 const { REST, Routes } = require('discord.js');
 const { config } = require('./config');
 const db = require('./db');
-const { commands, staffRankingCommand, staffQuestCommands } = require('./commands');
+const { commands, staffRankingCommand, staffQuestCommands, staffSurveyCommands } = require('./commands');
 const crustTest = require('./crust-test');
 
 async function backupGuildCommands(rest, route, guildId) {
@@ -58,8 +58,9 @@ async function registerApplicationCommands() {
 
   if (config.staffGuildId) {
     const staffRoute = Routes.applicationGuildCommands(config.clientId, config.staffGuildId);
-    console.log('Registering Staff Server commands: /staff_ranking, owner-only /crust_test_award, and Daily Staff Quests...');
-    await rest.put(staffRoute, { body: [staffRankingCommand.toJSON(), crustTest.command.toJSON(), ...staffQuestCommands.map(command => command.toJSON())] });
+    const staffCommands = [staffRankingCommand.toJSON(), crustTest.command.toJSON(), ...staffSurveyCommands.map(command => command.toJSON()), ...(config.staffQuestsEnabled ? staffQuestCommands.map(command => command.toJSON()) : [])];
+    console.log('Registering Staff Server commands: ranking, Crust test, feedback survey' + (config.staffQuestsEnabled ? ', and Daily Staff Quests...' : ' (Staff Quests paused)...'));
+    await rest.put(staffRoute, { body: staffCommands });
     console.log('Staff Server commands registered successfully.');
   } else {
     console.warn('STAFF_GUILD_ID is not configured; skipping Staff Server command registration.');
