@@ -30,7 +30,7 @@ function box(title, body) {
   return c;
 }
 function panel() {
-  const c = box('## 🎬 NRR Content Creator Program', 'Manage registered creators and feed settings.\n\nTikTok and YouTube uploads are detected by Greed Bot and forwarded automatically. The private monitoring channel is not used as a public destination.');
+  const c = box('## 🎬 NRR Content Creator Program', 'Manage registered creators and feed settings.\n\nTikTok and YouTube uploads are detected by Greed Bot and forwarded automatically. The private Greed monitoring channel forwards registered creator uploads to the public destination.');
   c.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(PREFIX + 'list').setLabel('Registry').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(PREFIX + 'add').setLabel('Add creator').setStyle(ButtonStyle.Primary),
@@ -136,9 +136,9 @@ async function publish(client, guildId, creator, video) {
   const icon = video.platform === 'youtube' ? '▶️' : '🎵';
   const safe = value => String(value || '').replace(/([*_~|])/g, '\\$1');
   const container = new ContainerBuilder().setAccentColor(0x2b2d31);
-  const ping = role ? '<@&' + role.id + '>\\n\\n' : '';
+  const ping = role ? '<@&' + role.id + '>\n\n' : '';
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-    ping + '**' + safe(creator.creator_name) + '**\\n\\n(' + label + ': ' + safe(video.title) + ')\\n\\n[Watch Here](' + video.url + ')',
+    ping + '**' + safe(creator.creator_name) + '**\n\n(' + label + ': ' + safe(video.title) + ')\n\n[Watch Here](' + video.url + ')',
   ));
   if (video.thumbnail) {
     try { container.addMediaGalleryComponents(g => g.addItems(item => item.setURL(video.thumbnail))); }
