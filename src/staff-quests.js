@@ -119,6 +119,7 @@ async function migrate(){
  'CREATE TABLE IF NOT EXISTS staff_quest_breaks(id BIGSERIAL PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,status TEXT NOT NULL DEFAULT \'active\' CHECK(status IN (\'active\',\'ended\')),starts_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),expires_at TIMESTAMPTZ NOT NULL,started_by TEXT NOT NULL,ended_at TIMESTAMPTZ,ended_by TEXT,end_reason TEXT,expiry_notified_at TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'+
  'CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_quest_breaks_active ON staff_quest_breaks(guild_id,user_id) WHERE status=\'active\';'
  );
+ await db.query("ALTER TABLE staff_quest_submissions ADD COLUMN IF NOT EXISTS awarded_reward INTEGER");
  await db.query("CREATE TABLE IF NOT EXISTS staff_quest_warning_notifications(period_id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,user_id TEXT NOT NULL,quest_day DATE NOT NULL,status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','sending','sent','failed')),attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at TIMESTAMPTZ,last_error TEXT,delivered_at TIMESTAMPTZ,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())");
  await db.query("INSERT INTO staff_quest_settings(key,value) VALUES('crust_warning_reporting_start_day',$1) ON CONFLICT(key) DO NOTHING",[dayKey()]);
  const n=await db.query('SELECT COUNT(*)::int AS n FROM staff_quest_catalogue');
@@ -142,7 +143,7 @@ async function ensurePanel(guild){
 }
 async function activeBreak(guildId,userId){const r=await db.query("SELECT id,expires_at FROM staff_quest_breaks WHERE guild_id=$1 AND user_id=$2 AND status='active' AND expires_at>NOW() ORDER BY id DESC LIMIT 1",[guildId,userId]);return r.rows[0]||null;}
 async function getMine(guildId,userId,day){
- const r=await db.query('SELECT a.id,a.quest_name,a.quest_description,a.reward,a.status,a.last_feedback,(SELECT s.payout_status FROM staff_quest_submissions s WHERE s.assignment_id=a.id AND s.status=\'approved\' ORDER BY s.id DESC LIMIT 1) AS payout_status,(SELECT s.payout_reference_id FROM staff_quest_submissions s WHERE s.assignment_id=a.id AND s.status=\'approved\' ORDER BY s.id DESC LIMIT 1) AS payout_reference_id FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.user_id=$2 AND a.quest_day=$3 ORDER BY a.id',[guildId,userId,day]);
+ const r=await db.query('SELECT a.id,a.quest_name,a.quest_description,COALESCE((SELECT s.awarded_reward FROM staff_quest_submissions s WHERE s.assignment_id=a.id AND s.status='approved' ORDER BY s.id DESC LIMIT 1),a.reward) AS reward,a.status,a.last_feedback,(SELECT s.payout_status FROM staff_quest_submissions s WHERE s.assignment_id=a.id AND s.status=\'approved\' ORDER BY s.id DESC LIMIT 1) AS payout_status,(SELECT s.payout_reference_id FROM staff_quest_submissions s WHERE s.assignment_id=a.id AND s.status=\'approved\' ORDER BY s.id DESC LIMIT 1) AS payout_reference_id FROM staff_quest_assignments a WHERE a.guild_id=$1 AND a.user_id=$2 AND a.quest_day=$3 ORDER BY a.id',[guildId,userId,day]);
  for (const row of r.rows) { if (row.payout_reference_id) { const current=await crust.getAwardStatus(row.payout_reference_id).catch(()=>null); if (current && current.status!==row.payout_status) { row.payout_status=current.status; await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE payout_reference_id=$1',[row.payout_reference_id,current.status]); } } }
  return r.rows;
 }
@@ -180,7 +181,7 @@ async function recoverPendingReviews(){
  for(const row of pending.rows) await postReview(row.id).catch(e=>console.error('[Staff Quests] Review recovery failed for '+row.id+':',e.message));
 }
 async function processPendingPayouts(){
- const pending=await db.query("SELECT s.id,s.payout_reference_id,a.guild_id,a.user_id,a.quest_name,a.reward FROM staff_quest_submissions s JOIN staff_quest_assignments a ON a.id=s.assignment_id WHERE s.status='approved' AND s.payout_status='pending' AND s.payout_reference_id IS NOT NULL ORDER BY s.reviewed_at ASC LIMIT 25");
+ const pending=await db.query("SELECT s.id,s.payout_reference_id,a.guild_id,a.user_id,a.quest_name,COALESCE(s.awarded_reward,a.reward) AS reward FROM staff_quest_submissions s JOIN staff_quest_assignments a ON a.id=s.assignment_id WHERE s.status='approved' AND s.payout_status='pending' AND s.payout_reference_id IS NOT NULL ORDER BY s.reviewed_at ASC LIMIT 25");
  for(const row of pending.rows){
   try{const result=await crust.awardStaffPoints({discordUserId:row.user_id,amount:Number(row.reward),reason:'Daily Community Staff Quest: '+row.quest_name,referenceId:row.payout_reference_id});const status=(await crust.getAwardStatus(row.payout_reference_id))?.status||result.status||'pending';await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE id=$1',[row.id,status]);}
   catch(e){console.error('[Staff Quests] Pending payout recovery failed for submission '+row.id+':',e.message);}
@@ -203,6 +204,8 @@ async function deliverWarningNotifications(guild){
    const user=await client.users.fetch(row.user_id);
    const day=String(row.quest_day).slice(0,10);
    const embed=new EmbedBuilder().setColor(0xe67e22).setTitle('◈ Daily Staff Quest Warning').setDescription('Crust has accepted the report for **'+day+'**. No quest was approved during that daily period, so the daily requirement was missed and a warning has been recorded.\n\nIf you believe this is incorrect, please contact an administrator.').addFields({name:'DAILY REQUIREMENT',value:'Complete and receive approval for at least **one** of your three assigned quests each day.',inline:false}).setFooter({text:'NR:R • Daily Community Staff Quests'}).setTimestamp(new Date());
+   // Enforcement warnings deliberately bypass daily quest notification preferences.
+   // A member opting out of routine quest DMs must still receive compliance warnings.
    await user.send({embeds:[embed],allowedMentions:{parse:[]}});
    await db.query("UPDATE staff_quest_warning_notifications SET status='sent',delivered_at=NOW(),last_error=NULL,updated_at=NOW() WHERE period_id=$1",[row.period_id]);
   }catch(error){
@@ -281,6 +284,7 @@ async function updateReviewMessage(id,status,reviewerId,feedback,extra){
  const state=({approved:{title:'✓ APPROVED',color:0x2ecc71},rejected:{title:'✕ REJECTED',color:0xe74c3c},needs_evidence:{title:'◒ ADDITIONAL EVIDENCE REQUESTED',color:0xf59e0b}})[status]||{title:'REVIEWED',color:0x3498db};
  const embed=EmbedBuilder.from(message.embeds[0]).setDescription('▪ **'+state.title+'**').setColor(state.color);
  const fields=(message.embeds[0].fields||[]).filter(f=>!['Review Result','Reviewed By','Reviewer Feedback','Payout Status'].includes(f.name));
+ const rewardField=fields.find(f=>f.name==='▪ REWARD');if(rewardField&&extra?.reward!==undefined)rewardField.value='`'+extra.reward+' SP`';
  fields.push({name:'▪ REVIEWED BY',value:'<@'+reviewerId+'>',inline:true});
  if(feedback)fields.push({name:'▪ REVIEWER FEEDBACK',value:String(feedback).slice(0,1024),inline:false});
  if(extra?.payoutStatus)fields.push({name:'▪ PAYOUT STATUS',value:'`'+String(extra.payoutStatus)+'`',inline:true});
@@ -321,21 +325,25 @@ async function submit(i,id){
   return i.editReply({content:'◈ **Submission sent for review.** Your evidence has been delivered to the administrators. You will receive a DM when it has been reviewed.',components:[new ActionRowBuilder().addComponents(btn('staffquest:mine:'+guildId,'View My Quests',ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
  }catch(error){console.error('[Staff Quests] Image evidence submission failed:',{submissionId,assignmentId:id,guildId:guildId||i.guildId,userId:i.user.id,claimed,code:error?.code,status:error?.status,message:error?.message,stack:error?.stack});if(claimed&&!submissionId)await db.query("UPDATE staff_quest_assignments SET status='assigned',updated_at=NOW() WHERE id=$1 AND status='pending_review'",[id]).catch(()=>{});return i.editReply({content:'We could not finish processing your image. Your quest has been kept safe; please try again shortly or contact an administrator if the problem continues.'}).catch(()=>{});}
 }
-async function approve(i,id,feedback=null){
+async function approve(i,id,feedback=null,rewardOverrideRaw=null){
  if(!admin(i))return i.reply({content:'Only Discord administrators can review submissions.',ephemeral:true});
+ const raw=String(rewardOverrideRaw??'').trim();
+ const rewardOverride=raw===''?null:Number(raw);
+ if(rewardOverride!==null&&(!/^\d+$/.test(raw)||!Number.isSafeInteger(rewardOverride)||rewardOverride<1||rewardOverride>100000))return i.reply({content:'The SP reward override must be a whole number between 1 and 100000, or left empty to use the default reward.',ephemeral:true});
  await i.deferReply({ephemeral:true});
  const claim=await db.query("UPDATE staff_quest_submissions SET status='approved',reviewer_id=$2,feedback=$3,reviewed_at=NOW() WHERE id=$1 AND status='pending' RETURNING *",[id,i.user.id,feedback]);
  if(!claim.rowCount)return i.editReply({content:'This submission has already been reviewed.'});
  const r=await db.query('SELECT s.*,a.guild_id,a.user_id,a.quest_name,a.reward,a.id AS assignment_id FROM staff_quest_submissions s JOIN staff_quest_assignments a ON a.id=s.assignment_id WHERE s.id=$1',[id]),q=r.rows[0];
  await db.query("UPDATE staff_quest_assignments SET status='completed',updated_at=NOW() WHERE id=$1",[q.assignment_id]);
- const ref='staff-quest-'+q.guild_id+'-'+id;await db.query("UPDATE staff_quest_submissions SET payout_reference_id=$2,payout_status='pending' WHERE id=$1",[id,ref]);
- await audit(q.guild_id,i.user.id,'submission_approved',{submissionId:id,userId:q.user_id,quest:q.quest_name,reward:q.reward,referenceId:ref,...(feedback?{feedback}:{})});
+ const awardedReward=rewardOverride===null?Number(q.reward):rewardOverride;
+ const ref='staff-quest-'+q.guild_id+'-'+id;await db.query("UPDATE staff_quest_submissions SET payout_reference_id=$2,payout_status='pending',awarded_reward=$3 WHERE id=$1",[id,ref,awardedReward]);
+ await audit(q.guild_id,i.user.id,'submission_approved',{submissionId:id,userId:q.user_id,quest:q.quest_name,reward:Number(q.reward),awardedReward,rewardOverridden:awardedReward!==Number(q.reward),referenceId:ref,...(feedback?{feedback}:{})});
  let payoutStatus='pending';
- try{const result=await crust.awardStaffPoints({discordUserId:q.user_id,amount:Number(q.reward),reason:'Daily Community Staff Quest: '+q.quest_name,referenceId:ref});payoutStatus=(await crust.getAwardStatus(ref))?.status||result.status||'pending';await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE id=$1',[id,payoutStatus]);await audit(q.guild_id,i.user.id,'payout_status_updated',{submissionId:id,referenceId:ref,status:payoutStatus});}
+ try{const result=await crust.awardStaffPoints({discordUserId:q.user_id,amount:awardedReward,reason:'Daily Community Staff Quest: '+q.quest_name,referenceId:ref});payoutStatus=(await crust.getAwardStatus(ref))?.status||result.status||'pending';await db.query('UPDATE staff_quest_submissions SET payout_status=$2 WHERE id=$1',[id,payoutStatus]);await audit(q.guild_id,i.user.id,'payout_status_updated',{submissionId:id,referenceId:ref,status:payoutStatus});}
  catch(e){console.error('[Staff Quests] Crust award request failed:',e.message);await db.query("UPDATE staff_quest_submissions SET payout_status='pending' WHERE id=$1",[id]);}
- await updateReviewMessage(id,'approved',i.user.id,feedback,{payoutStatus}).catch(e=>console.warn('[Staff Quests] Could not update approved review message:',e.message));
- const guild=client.guilds.cache.get(q.guild_id),user=await client.users.fetch(q.user_id).catch(()=>null);if(user)await user.send(decisionDm({status:'approved',id,assignmentId:q.assignment_id,questName:q.quest_name,reward:q.reward,feedback,guild,payoutStatus})).catch(()=>{});
- return i.editReply({content:'Approved. The review record has been updated and the Staff Points payout is '+payoutStatus+'.'});
+ await updateReviewMessage(id,'approved',i.user.id,feedback,{payoutStatus,reward:awardedReward}).catch(e=>console.warn('[Staff Quests] Could not update approved review message:',e.message));
+ const guild=client.guilds.cache.get(q.guild_id),user=await client.users.fetch(q.user_id).catch(()=>null);if(user)await user.send(decisionDm({status:'approved',id,assignmentId:q.assignment_id,questName:q.quest_name,reward:awardedReward,feedback,guild,payoutStatus})).catch(()=>{});
+ return i.editReply({content:'Approved. '+awardedReward+' SP '+(awardedReward===Number(q.reward)?'(default reward)':'(custom reward)')+' will be paid. Payout status: '+payoutStatus+'.'});
 }
 async function reject(i,id,feedback){
  if(!admin(i))return i.reply({content:'Only Discord administrators can review submissions.',ephemeral:true});
@@ -419,7 +427,7 @@ async function expireStaffBreaks(guild){
  }
 }
 async function showHistory(i,target){
- const result=await db.query('SELECT a.quest_day,a.quest_name,a.reward,a.status,s.status AS submission_status,s.payout_status,s.feedback FROM staff_quest_assignments a LEFT JOIN LATERAL (SELECT status,payout_status,feedback FROM staff_quest_submissions WHERE assignment_id=a.id ORDER BY id DESC LIMIT 1) s ON TRUE WHERE a.guild_id=$1 AND a.user_id=$2 ORDER BY a.quest_day DESC,a.id DESC LIMIT 100',[i.guildId,target.id]);
+ const result=await db.query('SELECT a.quest_day,a.quest_name,COALESCE(s.awarded_reward,a.reward) AS reward,a.status,s.status AS submission_status,s.payout_status,s.feedback FROM staff_quest_assignments a LEFT JOIN LATERAL (SELECT status,payout_status,feedback,awarded_reward FROM staff_quest_submissions WHERE assignment_id=a.id ORDER BY id DESC LIMIT 1) s ON TRUE WHERE a.guild_id=$1 AND a.user_id=$2 ORDER BY a.quest_day DESC,a.id DESC LIMIT 100',[i.guildId,target.id]);
  const c=new ContainerBuilder().setAccentColor(0x5865f2);c.addTextDisplayComponents(text('# 📚 Staff Quest History'),text('**Staff member:** <@'+target.id+'>\n**Records:** '+result.rows.length+' (latest 100)'));
  if(result.rows.length)c.addTextDisplayComponents(text(result.rows.map(r=>'**'+String(r.quest_day).slice(0,10)+' — '+r.quest_name+'** ('+r.reward+' SP)\nAssignment: '+r.status+' • Submission: '+(r.submission_status||'none')+' • Payout: '+(r.payout_status||'none')+(r.feedback?'\nFeedback: '+r.feedback:'')).join('\n\n').slice(0,3900)));else c.addTextDisplayComponents(text('No quest history found for this member.'));
  return i.reply(v2(c,true));
@@ -458,16 +466,16 @@ async function handle(i){
   return i.showModal(m);
  }
  if(i.isModalSubmit()&&i.customId.startsWith('staffquest:submit-modal:')){const a=await db.query('SELECT guild_id FROM staff_quest_assignments WHERE id=$1 AND user_id=$2',[i.customId.split(':')[2],i.user.id]);if(a.rows[0]&&await activeBreak(a.rows[0].guild_id,i.user.id))return i.reply({content:'Your staff break is active, so quest submissions are paused.',ephemeral:true});return submit(i,i.customId.split(':')[2]);}
- if(i.isButton()&&i.customId.startsWith('staffquest:review-approve:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:review-approve-modal:'+id).setTitle('Approve submission');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Reviewer note (optional)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(1000)));return i.showModal(m);}
+ if(i.isButton()&&i.customId.startsWith('staffquest:review-approve:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:review-approve-modal:'+id).setTitle('Approve submission');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Reviewer note (optional)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(1000)),new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('reward_override').setLabel('SP reward override (optional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(6).setPlaceholder('Leave empty to use default reward')));return i.showModal(m);}
  if(i.isButton()&&i.customId.startsWith('staffquest:review-reject:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:review-reject-modal:'+id).setTitle('Reject submission');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Reviewer feedback (optional)').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(1000)));return i.showModal(m);}
  if(i.isButton()&&i.customId.startsWith('staffquest:approve:'))return approve(i,i.customId.split(':')[2]);
- if(i.isButton()&&i.customId.startsWith('staffquest:approve-note:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:approve-note-modal:'+id).setTitle('Approve with reviewer note');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Reviewer note').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)));return i.showModal(m);}
+ if(i.isButton()&&i.customId.startsWith('staffquest:approve-note:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:approve-note-modal:'+id).setTitle('Approve with reviewer note');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Reviewer note').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)),new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('reward_override').setLabel('SP reward override (optional)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(6).setPlaceholder('Leave empty to use default reward')));return i.showModal(m);}
  if(i.isButton()&&i.customId.startsWith('staffquest:reject:'))return reject(i,i.customId.split(':')[2],null);
  if(i.isButton()&&i.customId.startsWith('staffquest:reject-note:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:reject-note-modal:'+id).setTitle('Reject with reviewer feedback');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('Required reviewer feedback').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)));return i.showModal(m);}
  if(i.isButton()&&i.customId.startsWith('staffquest:request-evidence:')){if(!admin(i))return i.reply({content:'Administrators only.',ephemeral:true});const id=i.customId.split(':')[2],m=new ModalBuilder().setCustomId('staffquest:request-evidence-modal:'+id).setTitle('Request additional evidence');m.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('feedback').setLabel('What additional evidence is needed?').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)));return i.showModal(m);}
- if(i.isModalSubmit()&&i.customId.startsWith('staffquest:review-approve-modal:'))return approve(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim()||null);
+ if(i.isModalSubmit()&&i.customId.startsWith('staffquest:review-approve-modal:'))return approve(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim()||null,i.fields.getTextInputValue('reward_override'));
  if(i.isModalSubmit()&&i.customId.startsWith('staffquest:review-reject-modal:'))return reject(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim()||null);
- if(i.isModalSubmit()&&i.customId.startsWith('staffquest:approve-note-modal:'))return approve(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim()||null);
+ if(i.isModalSubmit()&&i.customId.startsWith('staffquest:approve-note-modal:'))return approve(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim()||null,i.fields.getTextInputValue('reward_override'));
  if(i.isModalSubmit()&&i.customId.startsWith('staffquest:reject-note-modal:'))return reject(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim());
  if(i.isModalSubmit()&&i.customId.startsWith('staffquest:request-evidence-modal:'))return requestMoreEvidence(i,i.customId.split(':')[2],i.fields.getTextInputValue('feedback').trim());
  if(i.isButton()&&i.customId==='staffquest:breaks')return breakPanel(i);
