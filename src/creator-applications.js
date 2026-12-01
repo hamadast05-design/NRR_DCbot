@@ -7,6 +7,7 @@ const db = require('./db');
 
 const PREFIX = 'creatorapp:';
 const SOCIAL_MEDIA_MANAGER_ROLE_ID = '1577171317390704750';
+const MEMBER_ROLE_ID = '1109554052892721173';
 const ADMINISTRATOR = PermissionFlagsBits.Administrator;
 const commands = [
   new SlashCommandBuilder()
@@ -19,7 +20,11 @@ const commands = [
         .setName('ticket_category')
         .setDescription('Category where application tickets should be created.')
         .addChannelTypes(ChannelType.GuildCategory)
-        .setRequired(true))),
+        .setRequired(true)))
+      .addBooleanOption(option => option
+        .setName('ping_members')
+        .setDescription('Also ping the Member role in the announcement (default: off).')
+        .setRequired(false))),
 ];
 
 function isStaff(interaction) {
@@ -31,8 +36,9 @@ function box(title, body) {
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(title), new TextDisplayBuilder().setContent(body));
   return container;
 }
-function panel() {
+function panel(pingMembers = false) {
   const body = [
+    ...(pingMembers ? ['<@&' + MEMBER_ROLE_ID + '>'] : []),
     '**We are happy to announce that applications for the NRR Content Creator Program are officially OPEN!**',
     '',
     '*To be considered as a potential candidate, you must meet all of the following requirements:*',
@@ -45,8 +51,8 @@ function panel() {
     '',
     '## Perks',
     '• **Automatic Content Promotion:** Your uploads are automatically featured in the official NRR Creator Feed.',
-    '• **Exclusive Creator Status:** An exclusive Discord role and in-game rank recognizing you as an official NRR Content Creator.',
-    '• **Private Creator Lounge:** A dedicated space to meet, communicate and collaborate with other creators.',
+    '• **Exclusive Creator Status:** An exclusive Discord role and in-game rank recognizing your official NRR Content Creator status.',
+    '• **Private Creator Lounge:** Access to a private Creator Lounge to meet and collaborate with other creators.',
     '• **Creator Spotlight:** Opportunities to be featured and recognized by the NRR community.',
     '• **Early Information Access:** Receive selected NRR updates and information ahead of public announcements.',
     '• **Exclusive Creator Events:** Access to special events organized for the creator community.',
@@ -150,8 +156,9 @@ async function createTicket(interaction, application) {
 async function postPanel(interaction) {
   if (!interaction.memberPermissions?.has?.(ADMINISTRATOR)) return interaction.reply({ content: 'Administrator permission is required to post the application panel.', ephemeral: true });
   const category = interaction.options.getChannel('ticket_category', true);
+  const pingMembers = interaction.options.getBoolean('ping_members') ?? false;
   await db.query('INSERT INTO creator_application_settings(guild_id,ticket_category_id) VALUES($1,$2) ON CONFLICT(guild_id) DO UPDATE SET ticket_category_id=EXCLUDED.ticket_category_id,updated_at=NOW()', [interaction.guildId, category.id]);
-  await interaction.channel.send({ components: [panel()], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [], roles: [SOCIAL_MEDIA_MANAGER_ROLE_ID] } });
+  await interaction.channel.send({ components: [panel(pingMembers)], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [], roles: pingMembers ? [MEMBER_ROLE_ID] : [] } });
   return interaction.reply({ content: 'The NRR Content Creator application panel has been posted. New applications will create tickets under ' + category.name + '.', ephemeral: true, allowedMentions: { parse: [] } });
 }
 async function submitApplication(interaction) {
