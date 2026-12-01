@@ -42,10 +42,7 @@ function panel(pingMembers = false) {
   if (pingMembers) {
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent('<@&' + MEMBER_ROLE_ID + '>'));
   }
-  container.addSectionComponents(
-    new SectionBuilder()
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ NRR Content Creator Program')),
-  );
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ NRR Content Creator Program'));
   container.addMediaGalleryComponents(gallery => gallery.addItems(item => item
     .setURL(PANEL_THUMBNAIL_URL)
     .setDescription('NRR Content Creator Program')));
