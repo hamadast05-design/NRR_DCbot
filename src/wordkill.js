@@ -84,7 +84,7 @@ function matchesRound(word, round) {
     case 'rhymes': return word !== round.data.sample && rhymeKey(word) === round.data.key;
     case 'same_ends': return word.length >= 3 && word[0] === word.at(-1);
     case 'length': return word.length === round.data.length;
-    case 'double': return /([a-z])\\1/.test(word);
+    case 'double': return /([a-z])\1/.test(word);
     default: return false;
   }
 }
