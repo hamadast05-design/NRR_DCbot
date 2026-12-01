@@ -20,7 +20,7 @@ const commands = [
         .setName('ticket_category')
         .setDescription('Category where application tickets should be created.')
         .addChannelTypes(ChannelType.GuildCategory)
-        .setRequired(true)))
+        .setRequired(true))
       .addBooleanOption(option => option
         .setName('ping_members')
         .setDescription('Also ping the Member role in the announcement (default: off).')
