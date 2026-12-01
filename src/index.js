@@ -30,6 +30,7 @@ const crustStaffPoints = require('./crust');
 const staffQuests = require('./staff-quests');
 const nr3Broadcast = require('./nr3-broadcast');
 const creatorProgram = require('./creator-program');
+const creatorApplications = require('./creator-applications');
 const { registerApplicationCommands } = require('./command-registration');
 
 validate();
@@ -124,6 +125,7 @@ client.once(Events.ClientReady, async readyClient => {
     await registerApplicationCommands();
     await db.migrate();
     await creatorProgram.migrate();
+    await creatorApplications.migrate();
     await crustStaffPoints.migrate();
     crustStaffPoints.startRetryWorker();
     await staffQuests.initialize(readyClient);
