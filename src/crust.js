@@ -1,5 +1,10 @@
 const { createHmac } = require('node:crypto');
 const db = require('./db');
+const { config } = require('./config');
+
+function assertQuestsEnabled() {
+  if (!config.staffQuestsEnabled) throw new Error('Staff Quests and the Crust Staff Points integration are temporarily paused.');
+}
 
 const BASE_URL = (process.env.CRUST_INTEGRATION_URL || 'https://crust.wispbyte.app').replace(/\/+$/, '');
 const SECRET = process.env.STAFF_POINTS_API_SECRET || '';
@@ -150,6 +155,7 @@ async function processAward(referenceId) {
 }
 
 async function awardStaffPoints({ discordUserId, amount, reason, referenceId }) {
+  assertQuestsEnabled();
   validatePayload({ discordUserId, amount, reason, referenceId });
   assertConfiguration();
   const payload = { discord_user_id: discordUserId, amount, reason: reason.trim(), reference_id: referenceId };
@@ -297,6 +303,7 @@ async function processQuestPeriod(periodId) {
 }
 
 async function reportQuestPeriod({ discordUserId, periodId, startsAt, endsAt, questIds, completedQuestIds }) {
+  assertQuestsEnabled();
   validateQuestPeriod({ discordUserId, periodId, startsAt, endsAt, questIds, completedQuestIds });
   assertConfiguration();
   const payload = {
@@ -330,6 +337,7 @@ async function reportQuestPeriod({ discordUserId, periodId, startsAt, endsAt, qu
 }
 
 async function retryPendingAwards() {
+  if (!config.staffQuestsEnabled) return { skipped: true, reason: 'staff_quests_paused' };
   if (workerRunning) return;
   workerRunning = true;
   try {
@@ -413,6 +421,7 @@ async function migrate() {
 }
 
 function startRetryWorker() {
+  if (!config.staffQuestsEnabled) { console.log('[Crust] Staff Points integration paused with Staff Quests.'); return; }
   if (retryTimer) return;
   if (!SECRET) {
     console.warn('[Crust] Staff Points integration is disabled: STAFF_POINTS_API_SECRET is missing.');
@@ -435,6 +444,7 @@ function stopRetryWorker() {
 }
 
 async function retryAward(referenceId) {
+  assertQuestsEnabled();
   const result = await db.query("UPDATE crust_staff_point_awards SET status = 'retry', attempt_count = 0, next_attempt_at = NOW(), last_error = NULL, updated_at = NOW() WHERE reference_id = $1 AND status = 'failed' RETURNING reference_id", [referenceId]);
   if (!result.rowCount) return getAwardStatus(referenceId);
   await retryPendingAwards();

@@ -26,6 +26,7 @@ const voiceHub = require('./voicehub');
 const noamAI = require('./noam-ai');
 const crustStaffPoints = require('./crust');
 const staffQuests = require('./staff-quests');
+const staffSurvey = require('./staff-survey');
 const nr3Broadcast = require('./nr3-broadcast');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
@@ -125,8 +126,14 @@ client.once(Events.ClientReady, async readyClient => {
     await creatorProgram.migrate();
     await creatorApplications.migrate();
     await crustStaffPoints.migrate();
-    crustStaffPoints.startRetryWorker();
-    await staffQuests.initialize(readyClient);
+    if (config.staffQuestsEnabled) {
+      crustStaffPoints.startRetryWorker();
+      await staffQuests.initialize(readyClient);
+    } else {
+      crustStaffPoints.stopRetryWorker();
+      console.log('[Staff Quests] Paused: quest scheduler and Crust Staff Points retry worker are disabled.');
+    }
+    await staffSurvey.migrate();
     await noamAI.migrate();
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
     await boosterPerks.migrate();

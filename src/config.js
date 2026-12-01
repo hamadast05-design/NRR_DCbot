@@ -17,6 +17,7 @@ const config = {
   voiceHubTriggerChannelId: process.env.VOICEHUB_TRIGGER_CHANNEL_ID || '1571248658660200458',
   voiceHubControlChannelId: process.env.VOICEHUB_CONTROL_CHANNEL_ID || '1571249166687150330',
   staffGuildId: process.env.STAFF_GUILD_ID || null,
+  staffQuestsEnabled: bool(process.env.STAFF_QUESTS_ENABLED, false),
   staffRankingChannelId: process.env.STAFF_RANKING_CHANNEL_ID || '1567625278014890135',
   cooldownMs: positiveNumber(process.env.REPUTATION_COOLDOWN_MINUTES, 5) * 60 * 1000,
   allowBotTargets: bool(process.env.ALLOW_BOT_TARGETS, false),

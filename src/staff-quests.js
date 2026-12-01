@@ -446,6 +446,7 @@ async function edit(i,id){
  await audit(i.guildId,i.user.id,'quest_edited',{questId:id,before:old,after:{name,description,reward}});return i.reply({content:'Quest updated. Existing assignments retain their original snapshot.',ephemeral:true});
 }
 async function handle(i){
+ if(!config.staffQuestsEnabled) return false;
  if(i.isChatInputCommand()&&i.commandName==='staff_quests')return showMine(i);
  if(i.isChatInputCommand()&&i.commandName==='staff_quests_admin')return adminPanel(i);
  if(i.isButton()&&i.customId==='staffquest:mine')return showMine(i);
@@ -496,7 +497,9 @@ async function handle(i){
  return false;
 }
 async function initialize(bot){
- client=bot;await migrate();const guild=client.guilds.cache.get(config.staffGuildId);
+ client=bot;
+ if(!config.staffQuestsEnabled){console.log('[Staff Quests] Temporarily paused by STAFF_QUESTS_ENABLED=false; data and code are preserved.');return;}
+ await migrate();const guild=client.guilds.cache.get(config.staffGuildId);
  if(!guild){console.warn('[Staff Quests] STAFF_GUILD_ID unavailable; scheduler paused.');return;}
  await ensurePanel(guild).catch(e=>console.error('[Staff Quests] Panel setup failed:',e.message));
  const timer=setInterval(()=>tick().catch(e=>console.error('[Staff Quests] Scheduler failed:',e.message)),60000);timer.unref?.();

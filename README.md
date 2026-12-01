@@ -70,6 +70,12 @@ Sticker uploads support Discord's PNG, APNG, GIF, and Lottie JSON formats within
 - The 12 possible outcomes retain their original weighted odds: 5% golden, 70% ordinary, and 25% naughty-list surprises.
 
 
+## Staff Quests pause and feedback survey
+
+Staff Quests are controlled by `STAFF_QUESTS_ENABLED` and default to `false`. While disabled, the quest scheduler, quest interactions, quest command registration, Crust quest-award requests, and Crust retry worker remain paused. Existing source code, migrations, database records, reward ledger entries, and queued retries are preserved. Set the variable to `true` only after the reform is approved and the feature is ready to resume. The independent staff feedback survey remains available while quests are paused.
+
+Use `/staff_survey_post` in the Staff Server to publish the survey panel in a selected text channel. Staff members can submit or update one response. `/staff_survey_results` is restricted to staff administrators and shows aggregate ratings plus anonymized written feedback.
+
 ## Crust Staff Points API
 
 The bot includes a durable HMAC-SHA256 client for Crust's existing Staff Points system.
@@ -109,6 +115,6 @@ Use one stable, unique `referenceId` per approved quest submission. Never create
 - Interrupted `processing` records are recovered to the retry queue on the next startup.
 - Reward records and their response/error metadata are retained in PostgreSQL. Use `crust.getAwardStatus(referenceId)` to inspect a reward from the future quest review/admin workflow.
 
-The current repository does not yet contain the Daily Community Staff Quests feature or its approval handler. This API client is the reusable integration layer; call it from that handler when the quest workflow is added. It is deliberately not connected to the unrelated Event Submission feature, to avoid awarding Staff Points for contest submissions.
+The Daily Community Staff Quests workflow uses this client for approved quest rewards. The integration is currently gated by `STAFF_QUESTS_ENABLED`; when the flag is false, quest awards and retry processing are paused while existing ledger records remain intact. The client is not connected to unrelated Event Submission features.
 
 Do not test against a real staff member without authorization: a successful request changes their live Crust balance. Use a Crust-provided test recipient or obtain approval for a controlled low-value test first.
