@@ -161,7 +161,7 @@ async function submitApplication(interaction) {
   const count = Number(followers);
   let parsed;
   try { parsed = new URL(channelUrl); } catch { parsed = null; }
-  const validHost = parsed && /(^|\.)((youtube\.com)|(youtu\.be)|(tiktok\.com)$/i.test(parsed.hostname);
+  const validHost = parsed && /(?:^|\\.)(?:youtube\\.com|youtu\\.be|tiktok\\.com)$/i.test(parsed.hostname);
   if (!name || name.length > 80 || !Number.isSafeInteger(count) || count < 0 || !parsed || !['http:', 'https:'].includes(parsed.protocol) || !validHost) {
     return interaction.reply({ content: 'Please enter your name, a valid follower count, and a valid YouTube or TikTok channel link.', ephemeral: true, allowedMentions: { parse: [] } });
   }
