@@ -52,8 +52,6 @@ function panel() {
     '• **Exclusive Creator Events:** Access to special events organized for the creator community.',
     '• **Community Event Hosting:** Access to host Community Events on the NRR Discord server.',
     '• **Official Giveaway Hosting:** Access to host official Giveaways on the NRR Discord server.',
-    '• **Creator Collaboration:** Opportunities to connect and work on content with other NRR creators.',
-    '• **Creator Recognition:** Additional recognition for your contributions to the NRR community.',
     '',
     '**Click the button below to submit your application, our team will review your submission and get back to you.**',
     'If you have any inquiries or issues, then please privately contact the <@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '>.',
@@ -141,10 +139,9 @@ async function createTicket(interaction, application) {
   });
   await db.query("UPDATE creator_applications SET ticket_channel_id=$1,status='pending',updated_at=NOW() WHERE id=$2 AND guild_id=$3", [channel.id, application.id, interaction.guildId]);
   const refreshed = await findApplication(interaction.guildId, application.id);
-  const intro = box('## 🎬 Creator Application Ticket', '<@' + interaction.user.id + '> thank you for applying to the NRR Content Creator Program! The Social Media Manager has been notified and will review your application.\\n\\nPlease use this ticket if you need to provide any additional information.\\n\\n**Applicant name:** ' + refreshed.applicant_name + '\\n**Subscribers / followers:** ' + refreshed.follower_count + '\\n**Channel:** ' + refreshed.channel_url + '\\n**Application ID:** #' + refreshed.id);
+  const intro = box('## 🎬 Creator Application Ticket', '<@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '> <@' + interaction.user.id + '>\\n\\nThank you for applying to the NRR Content Creator Program! The Social Media Manager has been notified and will review your application.\\n\\n**Applicant name:** ' + refreshed.applicant_name + '\\n**Subscribers / followers:** ' + refreshed.follower_count + '\\n**Channel:** ' + refreshed.channel_url + '\\n**Application ID:** #' + refreshed.id + '\\n\\nPlease use this ticket if you need to provide any additional information.');
   intro.addActionRowComponents(ticketControls(refreshed));
   await channel.send({
-    content: '<@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '> <@' + interaction.user.id + '>',
     components: [intro], flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [], roles: [SOCIAL_MEDIA_MANAGER_ROLE_ID], users: [interaction.user.id] },
   });
