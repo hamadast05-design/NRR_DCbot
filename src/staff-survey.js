@@ -132,7 +132,7 @@ async function results(interaction) {
   `, [SURVEY_KEY, interaction.guildId]);
   const embed = new EmbedBuilder().setColor(0x5865f2).setTitle('Staff Quests • Survey Results')
     .setDescription('**Responses:** ' + summary.total + '\n**Average rating:** ' + (summary.average ?? '—') + '/5\n**Ratings:** 1: ' + summary.r1 + ' · 2: ' + summary.r2 + ' · 3: ' + summary.r3 + ' · 4: ' + summary.r4 + ' · 5: ' + summary.r5)
-    .setFooter({ text: 'Written feedback is shown without respondent identities. Latest 8 responses.' });
+    .setFooter({ text: 'Written feedback is shown without respondent identities. Latest 5 responses.' });
   for (let i=0;i<responses.rows.length;i++) {
     const row=responses.rows[i];
     const value = '**Workload:** ' + row.practicality + '\n**Clarity:** ' + row.clarity + '\n**Keep/change/remove:** ' + row.keep_change_remove + '\n**Rewards/proposal:** ' + row.rewards_and_proposal;
