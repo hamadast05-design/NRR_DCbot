@@ -101,6 +101,12 @@ async function create(i) {
     const second = i.options.getString('secondary_color');
     secondary = second ? hex(second, 'Secondary color') : null;
     icon = await roleIcon(i);
+    if ((icon.icon || icon.unicodeEmoji) && !i.guild.features.includes('ROLE_ICONS')) {
+      throw new Error('This server does not currently have the ROLE_ICONS feature required for role icons.');
+    }
+    if (secondary !== null && !i.guild.features.includes('ENHANCED_ROLE_COLORS')) {
+      throw new Error('This server does not currently have the ENHANCED_ROLE_COLORS feature required for gradient roles.');
+    }
   } catch (e) { return i.reply({ content: '❌ ' + e.message, ephemeral: true }); }
   const anchor = await i.guild.roles.fetch(POSITION_ANCHOR_ID).catch(() => null);
   if (!anchor) return i.reply({ content: '❌ I could not find the configured role-position anchor. Please contact an administrator.', ephemeral: true });
@@ -150,12 +156,18 @@ async function edit(i) {
     await requireBot(i.guild, role);
     const changes = {};
     if (name) changes.name = name.trim();
-    if (image || emoji) Object.assign(changes, await roleIcon(i));
+    if (image || emoji) {
+      const icon = await roleIcon(i);
+      if ((icon.icon || icon.unicodeEmoji) && !i.guild.features.includes('ROLE_ICONS')) throw new Error('This server does not currently have the ROLE_ICONS feature required for role icons.');
+      Object.assign(changes, icon);
+    }
     if (Object.keys(changes).length) await role.edit(changes, 'Updated by its booster role owner');
     if (primaryRaw || secondRaw) {
       const primary = primaryRaw ? hex(primaryRaw, 'Primary color') : role.color;
-      if (secondRaw) await gradient(role, primary, hex(secondRaw, 'Secondary color'));
-      else await role.setColor(primary, 'Updated by its booster role owner');
+      if (secondRaw) {
+        if (!i.guild.features.includes('ENHANCED_ROLE_COLORS')) throw new Error('This server does not currently have the ENHANCED_ROLE_COLORS feature required for gradient roles.');
+        await gradient(role, primary, hex(secondRaw, 'Secondary color'));
+      } else await role.setColor(primary, 'Updated by its booster role owner');
     }
     return i.reply({ content: '✅ Your booster role has been updated.', ephemeral: true });
   } catch (e) {
