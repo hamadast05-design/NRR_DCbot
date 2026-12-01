@@ -5,8 +5,6 @@ const guessPolitician = require('./guess-the-politician');
 const flagRush = require('./flagrush');
 const capHunt = require('./caphunt');
 const mysteryGen = require('./mysterygen');
-const chessPuzzle = require('./chess-puzzle');
-const learningGames = require('./learning-games');
 
 const reservations = new Map();
 const readers = [
@@ -17,8 +15,6 @@ const readers = [
   ['FlagRush', flagRush.getGame],
   ['CapHunt', capHunt.getGame],
   ['MysteryGen', mysteryGen.getGame],
-  ['Chess Puzzle', chessPuzzle.getGame],
-  ['Learning Game', learningGames.getGame],
 ];
 
 function getActiveGame(channelId) {
