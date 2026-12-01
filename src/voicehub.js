@@ -378,6 +378,13 @@ async function requireOwner(interaction) {
   return current;
 }
 
+async function openControls(interaction) {
+  const current = await getCurrentManagedChannel(interaction);
+  if (current.error) return replyError(interaction, current.error);
+  if (current.ownerId !== interaction.user.id) return replyError(interaction, 'Only the owner can open this channel’s controls.');
+  return interaction.reply({ ...privatePanelPayload(current.channel, current.ownerId), ephemeral: true });
+}
+
 async function replyError(interaction, message) {
   const payload = { content: `❌ ${message}`, ephemeral: true };
   if (interaction.deferred || interaction.replied) return interaction.followUp(payload);
@@ -697,4 +704,4 @@ async function initialize(client) {
   console.log('[VoiceHub] Ready.');
 }
 
-module.exports = { initialize, onVoiceStateUpdate, handleInteraction, sendPanel };
+module.exports = { initialize, onVoiceStateUpdate, handleInteraction, sendPanel, openControls };

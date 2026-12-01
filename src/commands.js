@@ -18,8 +18,6 @@ const guessPoliticianSystem = require('./guess-the-politician');
 const flagRushSystem = require('./flagrush');
 const capHuntSystem = require('./caphunt');
 const mysteryGenSystem = require('./mysterygen');
-const chessPuzzleSystem = require('./chess-puzzle');
-const learningGames = require('./learning-games');
 const stealOrNoSteal = require('./steal-or-no-steal');
 const { isSuperuser, hasPermission } = require('./access');
 const gamePanel = require('./game-panel');
@@ -82,20 +80,8 @@ const commands = [
     .addBooleanOption(o=>o.setName('timeouts').setDescription('Include timeouts (default: yes).'))
     .addStringOption(o=>o.setName('start_date').setDescription('Start date, YYYY-MM-DD.'))
     .addStringOption(o=>o.setName('end_date').setDescription('End date, YYYY-MM-DD.')),
-  new SlashCommandBuilder().setName('start_math').setDescription('Start the Math Game.')
-    .addStringOption(o => o.setName('theme').setDescription('Question difficulty.').addChoices({name:'Easy',value:'Easy'},{name:'Medium',value:'Medium'},{name:'Hard',value:'Hard'})),
-  new SlashCommandBuilder().setName('stop_math').setDescription('Stop the Math Game in this channel.'),
-  new SlashCommandBuilder().setName('start_language_game').setDescription('Start the Language Game.')
-    .addBooleanOption(o => o.setName('buttons').setDescription('Use four answer buttons instead of message answers.')),
-  new SlashCommandBuilder().setName('stop_tlg').setDescription('Stop the Language Game in this channel.'),
-  new SlashCommandBuilder().setName('start_academics').setDescription('Start the Academic Game.')
-    .addStringOption(o => o.setName('subject').setDescription('Choose a subject.').addChoices({name:'Math',value:'Math'},{name:'Science',value:'Science'},{name:'Physics',value:'Physics'},{name:'Chemistry',value:'Chemistry'},{name:'Biology',value:'Biology'})),
-  new SlashCommandBuilder().setName('stop_academics').setDescription('Stop the Academic Game in this channel.'),
   new SlashCommandBuilder().setName('steal_or_no_steal').setDescription('Challenge another member to Steal Or No Steal.')
     .addUserOption(o => o.setName('user').setDescription('Member you want to challenge.').setRequired(true)),
-
-  new SlashCommandBuilder().setName('start_chess_puzzle').setDescription('Start the Chess Puzzle minigame in this channel.'),
-  new SlashCommandBuilder().setName('end_chess_puzzle').setDescription('End the active Chess Puzzle minigame in this channel.'),
 
   new SlashCommandBuilder().setName('make_news').setDescription('Publish a clearly labelled staff-made parody post in World News.')
     .addStringOption(o=>o.setName('topic').setDescription('Headline / topic.').setRequired(true).setMaxLength(240))
@@ -512,7 +498,6 @@ async function handleInteraction(interaction) {
   if ((interaction.isStringSelectMenu() || interaction.isUserSelectMenu() || interaction.isButton()) && interaction.customId.startsWith('gamepanel:')) return gamePanel.handleInteraction(interaction);
   if (interaction.isStringSelectMenu() && interaction.customId === 'staff-ranking:category') return staffRanking.handleSelect(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('stealno:')) return stealOrNoSteal.onButton(interaction);
-  if (interaction.isButton() && interaction.customId.startsWith('learn:')) return learningGames.onButton(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('staffstats:punishments:')) return staffAnalytics.handleButton(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('rolegiver:get:')) return handleRoleGiverButton(interaction);
   if (interaction.isModalSubmit() && interaction.customId.startsWith('event_submit:modal:')) return eventSystem.submit(interaction, interaction.customId.slice('event_submit:modal:'.length));
@@ -554,14 +539,6 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'end_caphunt') return capHuntSystem.endCommand(interaction);
     if (interaction.commandName === 'start_mysterygen') return runExclusive(interaction.channelId, 'MysteryGen', () => mysteryGenSystem.startCommand(interaction)).then(r => !r.ok ? interaction.reply({content:'⛔ ' + r.message,ephemeral:true}) : r.result);
     if (interaction.commandName === 'end_mysterygen') return mysteryGenSystem.endCommand(interaction);
-    if (interaction.commandName === 'start_math') return runExclusive(interaction.channelId, 'Math Game', () => learningGames.startMath(interaction)).then(r => !r.ok ? interaction.reply({content:'⛔ ' + r.message,ephemeral:true}) : r.result);
-    if (interaction.commandName === 'stop_math') return learningGames.stopMath(interaction);
-    if (interaction.commandName === 'start_language_game') return runExclusive(interaction.channelId, 'Language Game', () => learningGames.startLanguage(interaction)).then(r => !r.ok ? interaction.reply({content:'⛔ ' + r.message,ephemeral:true}) : r.result);
-    if (interaction.commandName === 'stop_tlg') return learningGames.stopLanguage(interaction);
-    if (interaction.commandName === 'start_academics') return runExclusive(interaction.channelId, 'Academic Game', () => learningGames.startAcademics(interaction)).then(r => !r.ok ? interaction.reply({content:'⛔ ' + r.message,ephemeral:true}) : r.result);
-    if (interaction.commandName === 'stop_academics') return learningGames.stopAcademics(interaction);
-    if (interaction.commandName === 'start_chess_puzzle') return runExclusive(interaction.channelId, 'Chess Puzzle', () => chessPuzzleSystem.startCommand(interaction)).then(r => !r.ok ? interaction.reply({content:'⛔ ' + r.message,ephemeral:true}) : r.result);
-    if (interaction.commandName === 'end_chess_puzzle') return chessPuzzleSystem.endCommand(interaction);
     if (interaction.commandName === 'mute') return handleMute(interaction);
     if (interaction.commandName === 'kick') return handleKick(interaction);
     if (interaction.commandName === 'ban') return handleBan(interaction);
