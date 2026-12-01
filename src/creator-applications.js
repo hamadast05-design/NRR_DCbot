@@ -1,6 +1,7 @@
 const {
   SlashCommandBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, PermissionFlagsBits,
-  ChannelType, ContainerBuilder, TextDisplayBuilder, MessageFlags, ModalBuilder,
+  ChannelType, ContainerBuilder, TextDisplayBuilder, SectionBuilder, ThumbnailBuilder,
+  SeparatorBuilder, SeparatorSpacingSize, MessageFlags, ModalBuilder,
   TextInputBuilder, TextInputStyle, AttachmentBuilder,
 } = require('discord.js');
 const db = require('./db');
@@ -8,6 +9,8 @@ const db = require('./db');
 const PREFIX = 'creatorapp:';
 const SOCIAL_MEDIA_MANAGER_ROLE_ID = '1577171317390704750';
 const MEMBER_ROLE_ID = '1109554052892721173';
+const PANEL_THUMBNAIL_URL = 'https://cdn.imageurlgenerator.com/uploads/cf782f60-0431-47c0-bb6b-dc39fb58e294.png';
+const PENDING_ACCENT = 0xd4af37;
 const ADMINISTRATOR = PermissionFlagsBits.Administrator;
 const commands = [
   new SlashCommandBuilder()
@@ -31,42 +34,53 @@ function isStaff(interaction) {
   return Boolean(interaction.memberPermissions?.has?.(ADMINISTRATOR)
     || interaction.member?.roles?.cache?.has?.(SOCIAL_MEDIA_MANAGER_ROLE_ID));
 }
-function box(title, body) {
-  const container = new ContainerBuilder().setAccentColor(0x2b2d31);
-  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(title), new TextDisplayBuilder().setContent(body));
-  return container;
+function separator() {
+  return new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
 }
 function panel(pingMembers = false) {
-  const body = [
-    ...(pingMembers ? ['<@&' + MEMBER_ROLE_ID + '>'] : []),
-    '**We are happy to announce that applications for the NRR Content Creator Program are officially OPEN!**',
-    '',
-    '*To be considered as a potential candidate, you must meet all of the following requirements:*',
-    '',
-    '• Minimum of 500 subscribers on **YouTube**, or 1,000 followers on **TikTok**.',
-    '• Regularly upload or post content related to **Nations Roleplay: Remastered**.',
-    '• Produce high-quality, well-edited videos.',
-    '• Achieve a consistent and reasonable amount of views on your content.',
-    '• Maintain **good standing** both in-game and in our Discord server.',
-    '',
-    '## Perks',
-    '• **Automatic Content Promotion:** Your uploads are automatically featured in the official NRR Creator Feed.',
-    '• **Exclusive Creator Status:** An exclusive Discord role and in-game rank recognizing your official NRR Content Creator status.',
-    '• **Private Creator Lounge:** Access to a private Creator Lounge to meet and collaborate with other creators.',
-    '• **Creator Spotlight:** Opportunities to be featured and recognized by the NRR community.',
-    '• **Early Information Access:** Receive selected NRR updates and information ahead of public announcements.',
-    '• **Exclusive Creator Events:** Access to special events organized for the creator community.',
-    '• **Community Event Hosting:** Access to host Community Events on the NRR Discord server.',
-    '• **Official Giveaway Hosting:** Access to host official Giveaways on the NRR Discord server.',
-    '',
-    '**Click the button below to submit your application, our team will review your submission and get back to you.**',
-    'If you have any inquiries or issues, then please privately contact the <@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '>.',
-    '',
-    '*We look forward to seeing what you create!*',
-  ].join('\n');
-  const container = box('## 🎬 NRR Content Creator Program', body);
+  const container = new ContainerBuilder().setAccentColor(0x2b2d31);
+  if (pingMembers) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent('<@&' + MEMBER_ROLE_ID + '>'));
+  }
+  container.addSectionComponents(
+    new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ NRR Content Creator Program'))
+      .setThumbnailAccessory(new ThumbnailBuilder()
+        .setURL(PANEL_THUMBNAIL_URL)
+        .setDescription('NRR Content Creator Program')),
+  );
+  container.addSeparatorComponents(separator());
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    '**We are happy to announce that applications for the NRR Content Creator Program are officially OPEN!**\n\n' +
+    '-# To be considered as a potential candidate, you should meet the following requirements:',
+  ));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    '› Minimum of 500 subscribers on **YouTube**, or 1,000 followers on **TikTok**.',
+    '› Regularly upload or post content related to **Nations Roleplay: Remastered**.',
+    '› Produce high-quality, well-edited videos.',
+    '› Achieve a consistent and reasonable amount of views on your content.',
+    '› Maintain **good standing** both in-game and in our Discord server.',
+  ].join('\n')));
+  container.addSeparatorComponents(separator());
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent('## Perks'));
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    '• **Automatic Content Promotion in the Social Media Posts channel.**',
+    '• **An exclusive Discord role and in-game rank recognizing your official Content Creator status.**',
+    '• **Access to a private Creator Lounge to meet and collaborate with other creators.**',
+    '• **Opportunities to be featured and recognized by the Community.**',
+    '• **Early access to game Updates, Features and Sneak Peeks.**',
+    '• **Access to special exclusive events for the community.**',
+    '• **Access to host Community Events on the NRR Discord server..**',
+    '• **Access to host official Giveaways on the NRR Discord server.**',
+  ].join('\n')));
+  container.addSeparatorComponents(separator());
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    '**Click the button below to submit your application, our team will review your submission and get back to you.**\n' +
+    '**If you have any inquiries or issues, then please privately contact the <@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '>.**\n\n' +
+    '-# We look forward to seeing what you create!',
+  ));
   container.addActionRowComponents(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(PREFIX + 'apply').setLabel('Apply').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(PREFIX + 'apply').setLabel('✦ Apply Now').setStyle(ButtonStyle.Secondary),
   ));
   return container;
 }
@@ -88,31 +102,75 @@ function applicationModal() {
   return modal;
 }
 function ticketControls(application, closed = false, decided = false) {
-  const row = new ActionRowBuilder();
-  if (!decided) {
-    row.addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'claim:' + application.id).setLabel(application.claimed_by ? 'Claimed' : 'Claim Ticket').setStyle(ButtonStyle.Secondary).setDisabled(Boolean(application.claimed_by)),
-      new ButtonBuilder().setCustomId(PREFIX + (closed ? 'reopen:' : 'close:') + application.id).setLabel(closed ? 'Reopen' : 'Close Ticket').setStyle(closed ? ButtonStyle.Success : ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId(PREFIX + 'accept:' + application.id).setLabel('Accept').setStyle(ButtonStyle.Success).setDisabled(closed),
-      new ButtonBuilder().setCustomId(PREFIX + 'decline:' + application.id).setLabel('Decline').setStyle(ButtonStyle.Danger).setDisabled(closed),
-    );
+  const management = new ActionRowBuilder();
+  if (decided) {
+    management.addComponents(new ButtonBuilder()
+      .setCustomId(PREFIX + 'transcript:' + application.id)
+      .setLabel('Transcript')
+      .setStyle(ButtonStyle.Secondary));
+    return [management];
   }
-  row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'transcript:' + application.id).setLabel('Transcript').setStyle(ButtonStyle.Secondary));
-  return row;
+  management.addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'claim:' + application.id)
+      .setLabel(application.claimed_by ? 'Claimed' : 'Claim Ticket')
+      .setStyle(ButtonStyle.Primary).setDisabled(Boolean(application.claimed_by)),
+    new ButtonBuilder().setCustomId(PREFIX + 'transcript:' + application.id)
+      .setLabel('Transcript').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(PREFIX + (closed ? 'reopen:' : 'close:') + application.id)
+      .setLabel(closed ? 'Reopen' : 'Close Ticket')
+      .setStyle(ButtonStyle.Secondary),
+  );
+  if (closed) return [management];
+  const verdict = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'accept:' + application.id)
+      .setLabel('Accept Application').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(PREFIX + 'decline:' + application.id)
+      .setLabel('Decline Application').setStyle(ButtonStyle.Danger),
+  );
+  return [management, verdict];
 }
-function applicationCard(application, applicantMention) {
-  const content = [
-    '## 📝 New Content Creator Application',
-    '**Applicant:** ' + applicantMention,
-    '**Name:** ' + application.applicant_name,
-    '**Subscribers / Followers:** ' + application.follower_count,
-    '**Channel:** ' + application.channel_url,
-    '**Application ID:** #' + application.id,
-    '**Status:** ' + application.status,
-    application.claimed_by ? '**Claimed by:** <@' + application.claimed_by + '>' : '**Claimed by:** Unclaimed',
-  ].join('\n');
-  const container = box('## NRR Creator Applications', content);
-  container.addActionRowComponents(ticketControls(application));
+function cleanChannelUrl(value) {
+  try {
+    const url = new URL(value);
+    url.search = '';
+    url.hash = '';
+    url.pathname = url.pathname.replace(/\/$/, '') || '/';
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
+function ticketCard(application, applicantMention, avatarUrl) {
+  const container = new ContainerBuilder().setAccentColor(PENDING_ACCENT);
+  container.addSectionComponents(
+    new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ Creator Application Ticket'))
+      .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl).setDescription('Applicant avatar')),
+  );
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    '<@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '> ' + applicantMention + '\n' +
+    'Thank you for applying to the NRR Content Creator Program. The Social Media Manager has been notified and will review your application.',
+  ));
+  container.addSeparatorComponents(separator());
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
+    '**Applicant name**',
+    application.applicant_name,
+    '',
+    '**Subscribers / followers**',
+    application.follower_count,
+    '',
+    '**Channel**',
+    '[View Channel](' + cleanChannelUrl(application.channel_url) + ')',
+  ].join('\n')));
+  container.addSeparatorComponents(separator());
+  const submitted = application.submitted_at ? Math.floor(new Date(application.submitted_at).getTime() / 1000) : Math.floor(Date.now() / 1000);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    '-# Application #' + application.id + ' • Submitted <t:' + submitted + ':F>\n' +
+    '-# Please use this ticket if you need to provide any additional information.',
+  ));
+  for (const row of ticketControls(application, application.status === 'closed', ['accepted', 'declined'].includes(application.status))) {
+    container.addActionRowComponents(row);
+  }
   return container;
 }
 async function findApplication(guildId, id) {
@@ -145,8 +203,7 @@ async function createTicket(interaction, application) {
   });
   await db.query("UPDATE creator_applications SET ticket_channel_id=$1,status='pending',updated_at=NOW() WHERE id=$2 AND guild_id=$3", [channel.id, application.id, interaction.guildId]);
   const refreshed = await findApplication(interaction.guildId, application.id);
-  const intro = box('## 🎬 Creator Application Ticket', '<@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '> <@' + interaction.user.id + '>\\n\\nThank you for applying to the NRR Content Creator Program! The Social Media Manager has been notified and will review your application.\\n\\n**Applicant name:** ' + refreshed.applicant_name + '\\n**Subscribers / followers:** ' + refreshed.follower_count + '\\n**Channel:** ' + refreshed.channel_url + '\\n**Application ID:** #' + refreshed.id + '\\n\\nPlease use this ticket if you need to provide any additional information.');
-  intro.addActionRowComponents(ticketControls(refreshed));
+  const intro = ticketCard(refreshed, '<@' + interaction.user.id + '>', interaction.user.displayAvatarURL({ size: 128 }));
   await channel.send({
     components: [intro], flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [], roles: [SOCIAL_MEDIA_MANAGER_ROLE_ID], users: [interaction.user.id] },
@@ -230,8 +287,8 @@ async function handle(interaction) {
     if (application.claimed_by) return interaction.reply({ content: 'This application has already been claimed.', ephemeral: true });
     await db.query('UPDATE creator_applications SET claimed_by=$1,updated_at=NOW() WHERE id=$2 AND guild_id=$3 AND claimed_by IS NULL', [interaction.user.id, id, interaction.guildId]);
     const updated = await findApplication(interaction.guildId, id);
-    const card = applicationCard(updated, '<@' + updated.applicant_id + '>');
-    return interaction.update({ components: [card], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+    const applicant = await interaction.client.users.fetch(updated.applicant_id);
+    return interaction.update({ components: [ticketCard(updated, '<@' + updated.applicant_id + '>', applicant.displayAvatarURL({ size: 128 }))], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   }
   if (action === 'close' || action === 'reopen') {
     if (!staff && action !== 'close') return interaction.reply({ content: 'Only staff can reopen an application.', ephemeral: true });
@@ -241,8 +298,8 @@ async function handle(interaction) {
     await db.query('UPDATE creator_applications SET status=$1,updated_at=NOW() WHERE id=$2 AND guild_id=$3', [closed ? 'closed' : 'pending', id, interaction.guildId]);
     await setApplicantAccess(interaction.channel, application.applicant_id, !closed);
     const updated = await findApplication(interaction.guildId, id);
-    const card = applicationCard(updated, '<@' + updated.applicant_id + '>');
-    return interaction.update({ components: [card], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+    const applicant = await interaction.client.users.fetch(updated.applicant_id);
+    return interaction.update({ components: [ticketCard(updated, '<@' + updated.applicant_id + '>', applicant.displayAvatarURL({ size: 128 }))], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   }
   if (action === 'accept' || action === 'decline') {
     if (!staff) return interaction.reply({ content: 'Only the Social Media Manager or administrators can review applications.', ephemeral: true });
@@ -251,8 +308,12 @@ async function handle(interaction) {
     await db.query('UPDATE creator_applications SET status=$1,updated_at=NOW() WHERE id=$2 AND guild_id=$3', [status, id, interaction.guildId]);
     await setApplicantAccess(interaction.channel, application.applicant_id, false);
     const updated = await findApplication(interaction.guildId, id);
-    const result = box('## Application ' + (status === 'accepted' ? 'Accepted' : 'Declined'), 'This application has been marked as **' + status + '** by <@' + interaction.user.id + '>.');
-    result.addActionRowComponents(ticketControls(updated, true, true));
+    const result = new ContainerBuilder().setAccentColor(status === 'accepted' ? 0x57f287 : 0xed4245);
+    result.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      '## ◈ Application ' + (status === 'accepted' ? 'Accepted' : 'Declined') + '\n' +
+      'This application has been marked as **' + status + '** by <@' + interaction.user.id + '>.',
+    ));
+    for (const row of ticketControls(updated, true, true)) result.addActionRowComponents(row);
     return interaction.update({ components: [result], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   }
   if (action === 'transcript') {
