@@ -14,8 +14,6 @@ const guessPoliticianSystem = require('./guess-the-politician');
 const flagRushSystem = require('./flagrush');
 const capHuntSystem = require('./caphunt');
 const mysteryGenSystem = require('./mysterygen');
-const chessPuzzleSystem = require('./chess-puzzle');
-const learningGames = require('./learning-games');
 const newsSystem = require('./news');
 const qotdSystem = require('./qotd');
 const chatRevivalSystem = require('./chat-revival');
@@ -267,7 +265,6 @@ client.on(Events.MessageCreate, async message => {
   // Automation controls remain inactive while Chat Revival and game invitations are paused.
   // Chat Revival is intentionally disabled; no revival prompts should be sent.
   try { await staffAnalytics.onMessage(message); } catch (error) { console.error('Staff activity tracking failed:', error); }
-  try { await learningGames.onMessage(message); } catch (error) { console.error('Learning game message error:', error); }
   try { await wordkillSystem.onMessage(message); } catch (error) { console.error('WordKill message error:', error); }
   try { await politicalTriviaSystem.onMessage(message); } catch (error) { console.error('Political Trivia message error:', error); }
   try { await geographyTriviaSystem.onMessage(message); } catch (error) { console.error('Geography Trivia message error:', error); }
@@ -275,7 +272,6 @@ client.on(Events.MessageCreate, async message => {
   try { await flagRushSystem.onMessage(message); } catch (error) { console.error('FlagRush message error:', error); }
   try { await capHuntSystem.onMessage(message); } catch (error) { console.error('CapHunt message error:', error); }
   try { await mysteryGenSystem.onMessage(message); } catch (error) { console.error('MysteryGen message error:', error); }
-  try { await chessPuzzleSystem.onMessage(message); } catch (error) { console.error('Chess Puzzle message error:', error); }
   try { await eventSystem.onMessage(message); } catch (error) { console.error('Event stick error:', error); }
   try { await annihilateSystem.onMessage(message); } catch (error) { console.error('Annihilate message error:', error); }
 });

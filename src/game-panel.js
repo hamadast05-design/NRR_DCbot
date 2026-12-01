@@ -11,15 +11,12 @@ const guessPolitician = require('./guess-the-politician');
 const flagRush = require('./flagrush');
 const capHunt = require('./caphunt');
 const mysteryGen = require('./mysterygen');
-const chessPuzzle = require('./chess-puzzle');
 const stealOrNoSteal = require('./steal-or-no-steal');
-const learningGames = require('./learning-games');
 
 const { hasFeatureAccess } = require('./access');
 
 const ACCESS_ROLES = new Set(['1102294809147879465','1113872898726297661','1566684707377119232','1566681749294030881','1180415723164668044','1314794053694394368']);
 const BANNER_URL = 'https://cdn.imageurlgenerator.com/uploads/88cfecef-4533-4b21-85f9-69aad6c2f089.jpg';
-const GAME_THUMBNAIL_URL = 'https://cdn.imageurlgenerator.com/uploads/88cfecef-4533-4b21-85f9-69aad6c2f089.jpg';
 const panelStartedGames = new Map();
 const emojiUrl = code => 'https://cdn.jsdelivr.net/gh/twitter/twemoji@latest/assets/72x72/' + code + '.png';
 
@@ -31,10 +28,6 @@ const GAMES = [
   { id:'caphunt', name:'CapHunt', category:'Image & Guessing', icon:'🌍', image:'1f30d', description:'Identify the capital city of a country from its national flag. A fast-paced geography guessing game featuring a curated pool of familiar countries.', details:'20-second questions • Automatic hint after 15 seconds • +1 point per correct answer • Curated country pool', launch: async (channel, owner) => { const member = await channel.guild.members.fetch(owner.id).catch(() => null); if (!capHunt.canManage(owner.id, member)) return { ok:false, message:'Only the Staff Team and authorized superusers can start CapHunt.' }; return capHunt.start(channel); } },
   { id:'politician', name:'Guess The Politician', category:'Image & Guessing', icon:'🧑‍💼', image:'1f9d1-200d-1f4bc', description:'Recognize famous political figures from their pictures. A visual guessing challenge featuring presidents, prime ministers and other notable leaders.', details:'Image-based rounds • First correct answer wins • Competitive scoring', launch: channel => guessPolitician.start(channel) },
   { id:'mystery', name:'MysteryGen', category:'Image & Guessing', icon:'🔎', image:'1f50e', description:'A mystery item is revealed through three progressive clues. Work out the answer as early as possible and see whether you can solve it before everyone else.', details:'Three clues per mystery • Progressive reveals • Play Again support', launch: channel => mysteryGen.start(channel) },
-  { id:'math', name:'Math Game', category:'Learning Games', icon:'➗', image:'2797', description:'Solve quick mathematics questions and compete for points. The panel launches the mixed question set; the existing slash command still offers difficulty selection.', details:'40-second questions • Mixed difficulty • First correct answer wins', launch: (channel, owner) => launchLearning(channel, owner, 'math') },
-  { id:'language', name:'Language Game', category:'Learning Games', icon:'🗣️', image:'1f5e3', description:'Test vocabulary and language knowledge with short questions. The panel launches standard message-answer mode; the existing command still offers button answers.', details:'Timed questions • Vocabulary practice • First correct answer wins', launch: (channel, owner) => launchLearning(channel, owner, 'language') },
-  { id:'academics', name:'Academic Game', category:'Learning Games', icon:'🎓', image:'1f393', description:'A rotating academic quiz covering subjects such as mathematics, science, physics, chemistry and biology. Answer correctly to earn points.', details:'Multiple academic subjects • Timed questions • First correct answer wins', launch: (channel, owner) => launchLearning(channel, owner, 'academics') },
-  { id:'chess', name:'Chess Puzzle', category:'Strategy', icon:'♟️', image:'265f', description:'Study a chess position and find the best move for White. Solve tactical puzzles, earn points and compete on the session leaderboard.', details:'45-second puzzles • SAN or coordinate answers • Leaderboard', launch: channel => chessPuzzle.start(channel) },
   { id:'steal', name:'Steal Or No Steal', category:'Challenge Games', icon:'🧳', image:'1f9f3', description:'Challenge another member to a two-player decision game involving negotiation and a final Steal Or No Steal choice. This game requires a chosen opponent.', details:'Two-player challenge • Requires opponent selection • Start with /steal_or_no_steal', launch: null },
 ];
 
@@ -51,17 +44,6 @@ async function launchStealChallenge(channel, owner, targetId) {
   await stealOrNoSteal.startCommand(fakeInteraction);
   return { ok:true };
 }
-async function launchLearning(channel, owner, type) {
-  const fakeInteraction = {
-    channel, channelId:channel.id, guildId:channel.guildId, user:owner, inGuild:() => Boolean(channel.guildId),
-    options:{ getString:() => null, getBoolean:() => false },
-    reply:payload => channel.send(payload),
-  };
-  if (type === 'math') return learningGames.startMath(fakeInteraction);
-  if (type === 'language') return learningGames.startLanguage(fakeInteraction);
-  return learningGames.startAcademics(fakeInteraction);
-}
-
 function allowed(interaction) {
   return hasFeatureAccess(interaction.user?.id, {
     memberPermissions: interaction.memberPermissions,
@@ -113,11 +95,17 @@ function buildPanel(ownerId, selectedId = 'home', targetUserId = null) {
   return container;
 }
 
-const command = new SlashCommandBuilder().setName('gamepanel').setDescription('Open your personal NR:R Game Panel.');
+const command = new SlashCommandBuilder().setName('gamepanel').setDescription('Open your personal NR:R Game Panel.')
+  .addBooleanOption(o => o.setName('ephemeral').setDescription('Show the panel only to you. Defaults to public.'));
 async function handleCommand(interaction) {
   if (!interaction.inGuild()) return interaction.reply({content:'❌ Game Panel can only be used inside the server.',ephemeral:true});
   if (!allowed(interaction)) return interaction.reply({content:'❌ You do not have access to the Game Panel.',ephemeral:true});
-  return interaction.reply({components:[buildPanel(interaction.user.id)],flags:MessageFlags.IsComponentsV2,allowedMentions:{parse:[]}});
+  const ephemeral = interaction.options.getBoolean('ephemeral') ?? false;
+  return interaction.reply({
+    components:[buildPanel(interaction.user.id)],
+    flags:MessageFlags.IsComponentsV2 | (ephemeral ? MessageFlags.Ephemeral : 0),
+    allowedMentions:{parse:[]}
+  });
 }
 async function handleInteraction(interaction) {
   const [namespace,action,ownerId,gameId,targetUserId] = interaction.customId.split(':');
@@ -179,10 +167,6 @@ async function handleStopMessage(message) {
       case 'caphunt': stopped = await capHunt.stop(channel); break;
       case 'politician': stopped = await guessPolitician.stop(channel); break;
       case 'mystery': stopped = await mysteryGen.stop(channel); break;
-      case 'math': stopped = await learningGames.stopByPanel(channel, message.author.id, 'math', message.member); break;
-      case 'language': stopped = await learningGames.stopByPanel(channel, message.author.id, 'language', message.member); break;
-      case 'academics': stopped = await learningGames.stopByPanel(channel, message.author.id, 'academics', message.member); break;
-      case 'chess': stopped = await chessPuzzle.stop(channel); break;
       case 'steal':
         await message.reply('ℹ️ Steal Or No Steal is a two-player challenge; use its challenge controls to finish it.').catch(() => {});
         return true;
