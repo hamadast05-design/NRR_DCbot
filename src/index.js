@@ -29,6 +29,7 @@ const noamAI = require('./noam-ai');
 const crustStaffPoints = require('./crust');
 const staffQuests = require('./staff-quests');
 const nr3Broadcast = require('./nr3-broadcast');
+const creatorProgram = require('./creator-program');
 const { registerApplicationCommands } = require('./command-registration');
 
 validate();
@@ -122,6 +123,7 @@ client.once(Events.ClientReady, async readyClient => {
   try {
     await registerApplicationCommands();
     await db.migrate();
+    await creatorProgram.migrate();
     await crustStaffPoints.migrate();
     crustStaffPoints.startRetryWorker();
     await staffQuests.initialize(readyClient);
@@ -219,6 +221,7 @@ client.on(Events.MessageDelete, async message => {
 });
 
 client.on(Events.MessageCreate, async message => {
+  try { await creatorProgram.handleMessage(message); } catch (error) { console.error('[CreatorFeed] Greed message handler failed:', error); }
   try { await noamAI.handleMessage(message); } catch (error) { console.error('[NoamAI] Message handler failed:', error); }
   try { await boosterPerks.handleMessageCreate(message); } catch (error) { console.error('Booster perk reply command failed:', error); }
   try { await handlePrefixMute(message); } catch (error) { console.error('Prefix mute command failed:', error); }
