@@ -70,6 +70,12 @@ Sticker uploads support Discord's PNG, APNG, GIF, and Lottie JSON formats within
 - The 12 possible outcomes retain their original weighted odds: 5% golden, 70% ordinary, and 25% naughty-list surprises.
 
 
+## Staff Quests pause and feedback survey
+
+Staff Quests are controlled by `STAFF_QUESTS_ENABLED` and default to `false`. While disabled, the quest scheduler, quest interactions, quest command registration, Crust quest-award requests, and Crust retry worker remain paused. Existing source code, migrations, database records, reward ledger entries, and queued retries are preserved. Set the variable to `true` only after the reform is approved and the feature is ready to resume. The independent staff feedback survey remains available while quests are paused.
+
+Use `/staff_survey_post` in the Staff Server to publish the survey panel in a selected text channel. Staff members can submit or update one response. `/staff_survey_results` is restricted to staff administrators and shows aggregate ratings plus anonymized written feedback.
+
 ## Crust Staff Points API
 
 The bot includes a durable HMAC-SHA256 client for Crust's existing Staff Points system.
