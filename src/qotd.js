@@ -88,15 +88,28 @@ async function countMessages(guildId, userId) {
     WHERE guild_id=$1 AND user_id=$2 AND created_at >= NOW() - INTERVAL '24 hours'`, [guildId,userId]);
   return Number(r.rows[0]?.n || 0);
 }
-async function sendPanel(message) {
-  if (!message.guild) return;
-  if (!hasPermission(message.author.id, message.member?.permissions, MANAGE, message.member)) return message.reply('❌ You need Manage Server permission to post the QOTD submission panel.');
+async function sendPanel(context) {
+  const guild = context.guild;
+  const channel = context.channel;
+  const userId = context.author?.id || context.user?.id;
+  const member = context.member;
+  const permissions = context.memberPermissions || member?.permissions;
+  const reply = async content => {
+    if (typeof context.reply === 'function') return context.reply(content);
+    return context.reply?.({ content, ephemeral: true });
+  };
+
+  if (!guild || !channel || !userId) return reply('❌ Use this command inside a server.');
+  if (!hasPermission(userId, permissions, MANAGE, member)) {
+    return reply('❌ You need Manage Server permission to post the QOTD submission panel.');
+  }
+
   const embed = new EmbedBuilder().setColor(0x3c3c3d).setTitle('QOTD Submissions')
-    .setDescription('Have a question worth sharing? Submit it for the community Question of the Day.\n\nYour submission will be reviewed by the QOTD managers before it is published.')
+    .setDescription('Have a question worth sharing? Submit it for the community Question of the Day.\\n\\nYour submission will be reviewed by the QOTD managers before it is published.')
     .setFooter({ text: 'NRR • Community QOTD' });
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(PREFIX + 'open').setLabel('Submit a Question').setEmoji('📝').setStyle(ButtonStyle.Primary));
-  await message.channel.send({ embeds:[embed], components:[row] });
-  await message.reply('✅ QOTD submission panel posted.');
+  await channel.send({ embeds:[embed], components:[row] });
+  return reply('✅ QOTD submission panel posted.');
 }
 async function setChannel(message, channelId) {
   if (!hasPermission(message.author.id, message.member?.permissions, MANAGE, message.member)) return message.reply('❌ You need Manage Server permission to set the QOTD channel.');
