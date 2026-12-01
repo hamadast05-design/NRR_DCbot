@@ -32,7 +32,7 @@ const BY_LAST = groupBy([...WORDS], word => word.at(-1));
 const BY_RHYME = new Map([...groupBy([...WORDS], rhymeKey)].filter(([, words]) => words.length >= 3));
 const BY_LENGTH = groupBy([...WORDS], word => word.length);
 const SAME_ENDS = [...WORDS].filter(word => word.length >= 3 && word[0] === word.at(-1));
-const DOUBLE_LETTERS = [...WORDS].filter(word => /([a-z])\\1/.test(word));
+const DOUBLE_LETTERS = [...WORDS].filter(word => /([a-z])\1/.test(word));
 const START_END_PAIRS = groupBy([...WORDS], word => word[0] + ':' + word.at(-1));
 const PLAYABLE_FIRST = [...BY_FIRST].filter(([, words]) => words.length >= 3);
 const PLAYABLE_LAST = [...BY_LAST].filter(([, words]) => words.length >= 3);
@@ -113,7 +113,7 @@ function leaderboardEmbed(game) {
     ? ranked.map(([userId, points], index) => {
         const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : (index + 1) + '.';
         return medal + ' <@' + userId + '> — **' + points + ' ' + (points === 1 ? 'point' : 'points') + '**';
-      }).join('\\n')
+      }).join('\n')
     : 'No points yet.';
   return new EmbedBuilder().setTitle('🏆 WordKill Leaderboard').setDescription(lines).setColor(0xf1c40f)
     .setFooter({ text: 'After Round ' + game.question_counter });
