@@ -8,6 +8,7 @@ const {isSuperuser}=require('./access');
 const BOOSTER_PERKS_ROLE_IDS=new Set(['1566684707377119232','1102294809147879465']);
 function hasBoosterPerksRole(m){return [...BOOSTER_PERKS_ROLE_IDS].some(id=>Boolean(m?.roles?.cache?.has?.(id)||(Array.isArray(m?.roles)&&m.roles.includes(id))));}
 const PREFIX='booster:';
+const pending = new Map();
 const commands=[
  new SlashCommandBuilder().setName('booster-perks').setDescription('View your NRR booster customization perks.'),
  new SlashCommandBuilder().setName('booster-emoji').setDescription('Create one of your two custom NRR emojis.')
