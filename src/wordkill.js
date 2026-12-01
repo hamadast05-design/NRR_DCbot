@@ -14,10 +14,6 @@ const MILESTONE_COOLDOWN_MS = 10_000;
 const QUESTION_TYPES = ['starts', 'ends', 'starts_and_ends', 'rhymes', 'same_ends', 'length', 'double'];
 
 function randomItem(items) { return items[Math.floor(Math.random() * items.length)]; }
-function rhymeKey(word) {
-  const match = word.match(/[aeiouy]+[^aeiouy]*$/);
-  return match ? match[0] : word.slice(-3);
-}
 function groupBy(items, keyFn) {
   const groups = new Map();
   for (const item of items) {
@@ -29,7 +25,34 @@ function groupBy(items, keyFn) {
 }
 const BY_FIRST = groupBy([...WORDS], word => word[0]);
 const BY_LAST = groupBy([...WORDS], word => word.at(-1));
-const BY_RHYME = new Map([...groupBy([...WORDS], rhymeKey)].filter(([, words]) => words.length >= 3));
+const RHYME_GROUPS = [
+  ['cat','bat','hat','mat','rat','sat','flat','chat','that'],
+  ['dog','log','fog','hog','frog','jog','bog'],
+  ['night','light','bright','flight','sight','might','right','tight'],
+  ['cake','bake','lake','make','take','snake','wake'],
+  ['rain','train','brain','chain','plain','grain'],
+  ['star','car','far','bar','jar','scar'],
+  ['day','play','stay','way','say','may','gray'],
+  ['book','look','cook','took','shook'],
+  ['bell','tell','well','shell','spell','smell'],
+  ['tree','free','see','bee','key','knee','three'],
+  ['moon','soon','noon','spoon'],
+  ['red','bed','head','said','fed','led'],
+  ['time','rhyme','climb','prime','slime'],
+  ['ring','sing','king','bring','thing','wing'],
+  ['fox','box','rocks','socks'],
+  ['gold','cold','bold','told','hold','sold'],
+  ['sound','round','found','ground','bound'],
+  ['more','door','floor','shore','store'],
+  ['phone','stone','tone','alone'],
+  ['fine','line','mine','pine','shine'],
+  ['face','place','race','space','trace'],
+  ['game','name','same','flame','frame'],
+  ['air','care','fair','hair','pair','share'],
+  ['fire','wire','tire','hire'],
+  ['black','back','track','stack','pack','crack'],
+  ['blue','true','clue','glue','flew','grew'],
+].map(group => group.filter(word => WORDS.has(word))).filter(group => group.length >= 3);
 const BY_LENGTH = groupBy([...WORDS], word => word.length);
 const SAME_ENDS = [...WORDS].filter(word => word.length >= 3 && word[0] === word.at(-1));
 const DOUBLE_LETTERS = [...WORDS].filter(word => /([a-z])\1/.test(word));
@@ -56,9 +79,9 @@ function buildRound(previousType) {
       const [first, last] = pair.split(':');
       candidates = words; sample = randomItem(words); data = { first, last };
       prompt = 'Type a word that **starts with ' + first.toUpperCase() + ' and ends with ' + last.toUpperCase() + '**.';
-    } else if (type === 'rhymes' && BY_RHYME.size) {
-      const [key, words] = randomItem([...BY_RHYME]);
-      sample = randomItem(words); candidates = words.filter(word => word !== sample); data = { key, sample };
+    } else if (type === 'rhymes' && RHYME_GROUPS.length) {
+      const words = randomItem(RHYME_GROUPS);
+      sample = randomItem(words); candidates = words.filter(word => word !== sample); data = { words, sample };
       prompt = 'Type a word that **rhymes with ' + sample.toUpperCase() + '**.';
     } else if (type === 'same_ends' && SAME_ENDS.length) {
       candidates = SAME_ENDS; sample = randomItem(candidates);
@@ -81,7 +104,7 @@ function matchesRound(word, round) {
     case 'starts': return word.startsWith(round.data.letter);
     case 'ends': return word.endsWith(round.data.letter);
     case 'starts_and_ends': return word.startsWith(round.data.first) && word.endsWith(round.data.last);
-    case 'rhymes': return word !== round.data.sample && rhymeKey(word) === round.data.key;
+    case 'rhymes': return word !== round.data.sample && round.data.words.includes(word);
     case 'same_ends': return word.length >= 3 && word[0] === word.at(-1);
     case 'length': return word.length === round.data.length;
     case 'double': return /([a-z])\1/.test(word);
