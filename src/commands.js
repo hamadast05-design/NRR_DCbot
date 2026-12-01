@@ -29,6 +29,7 @@ const { runExclusive } = require('./game-sessions');
 const crustTest = require('./crust-test');
 const staffQuests = require('./staff-quests');
 const creatorProgram = require('./creator-program');
+const creatorApplications = require('./creator-applications');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -47,6 +48,7 @@ const staffRankingCommand = new SlashCommandBuilder()
 
 const commands = [
   ...creatorProgram.commands,
+  ...creatorApplications.commands,
   ...boosterPerks.commands,
   gamePanel.command,
   santaGiftSystem.command,
@@ -502,6 +504,7 @@ async function handleRoleGiverButton(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
   if (creatorProgram.handles(interaction)) return creatorProgram.handle(interaction);
   if (await staffQuests.handle(interaction)) return;
   if (await crustTest.handleInteraction(interaction)) return;
