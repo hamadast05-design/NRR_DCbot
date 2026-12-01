@@ -5,8 +5,8 @@ const db=require('./db');
 const {config}=require('./config');
 const boosterRoles=require('./booster-roles');
 const {isSuperuser}=require('./access');
-const BOOSTER_PERKS_ROLE_ID='1566684707377119232';
-function hasBoosterPerksRole(m){return Boolean(m?.roles?.cache?.has?.(BOOSTER_PERKS_ROLE_ID)||(Array.isArray(m?.roles)&&m.roles.includes(BOOSTER_PERKS_ROLE_ID)));}
+const BOOSTER_PERKS_ROLE_IDS=new Set(['1566684707377119232','1102294809147879465']);
+function hasBoosterPerksRole(m){return [...BOOSTER_PERKS_ROLE_IDS].some(id=>Boolean(m?.roles?.cache?.has?.(id)||(Array.isArray(m?.roles)&&m.roles.includes(id))));}
 const PREFIX='booster:';
 const commands=[
  new SlashCommandBuilder().setName('booster-perks').setDescription('View your NRR booster customization perks.'),
