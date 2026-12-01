@@ -44,11 +44,11 @@ function panel(pingMembers = false) {
   }
   container.addSectionComponents(
     new SectionBuilder()
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ NRR Content Creator Program'))
-      .setThumbnailAccessory(new ThumbnailBuilder()
-        .setURL(PANEL_THUMBNAIL_URL)
-        .setDescription('NRR Content Creator Program')),
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ◈ NRR Content Creator Program')),
   );
+  container.addMediaGalleryComponents(gallery => gallery.addItems(item => item
+    .setURL(PANEL_THUMBNAIL_URL)
+    .setDescription('NRR Content Creator Program')));
   container.addSeparatorComponents(separator());
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
     '**We are happy to announce that applications for the NRR Content Creator Program are officially OPEN!**\n\n' +
