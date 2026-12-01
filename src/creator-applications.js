@@ -141,15 +141,13 @@ async function createTicket(interaction, application) {
   });
   await db.query("UPDATE creator_applications SET ticket_channel_id=$1,status='pending',updated_at=NOW() WHERE id=$2 AND guild_id=$3", [channel.id, application.id, interaction.guildId]);
   const refreshed = await findApplication(interaction.guildId, application.id);
-  const intro = box('## 🎬 Creator Application Ticket', '<@' + interaction.user.id + '> thank you for applying to the NRR Content Creator Program! The Social Media Manager has been notified and will review your application.\n\nPlease use this ticket if you need to provide any additional information.');
+  const intro = box('## 🎬 Creator Application Ticket', '<@' + interaction.user.id + '> thank you for applying to the NRR Content Creator Program! The Social Media Manager has been notified and will review your application.\\n\\nPlease use this ticket if you need to provide any additional information.\\n\\n**Applicant name:** ' + refreshed.applicant_name + '\\n**Subscribers / followers:** ' + refreshed.follower_count + '\\n**Channel:** ' + refreshed.channel_url + '\\n**Application ID:** #' + refreshed.id);
   intro.addActionRowComponents(ticketControls(refreshed));
   await channel.send({
     content: '<@&' + SOCIAL_MEDIA_MANAGER_ROLE_ID + '> <@' + interaction.user.id + '>',
     components: [intro], flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [], roles: [SOCIAL_MEDIA_MANAGER_ROLE_ID], users: [interaction.user.id] },
   });
-  const card = applicationCard(refreshed, '<@' + interaction.user.id + '>');
-  await channel.send({ components: [card], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
   return channel;
 }
 async function postPanel(interaction) {
