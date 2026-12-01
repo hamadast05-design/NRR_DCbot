@@ -88,20 +88,18 @@ async function countMessages(guildId, userId) {
     WHERE guild_id=$1 AND user_id=$2 AND created_at >= NOW() - INTERVAL '24 hours'`, [guildId,userId]);
   return Number(r.rows[0]?.n || 0);
 }
-async function sendPanel(context) {
-  const guild = context.guild;
-  const channel = context.channel;
-  const userId = context.author?.id || context.user?.id;
-  const member = context.member;
-  const permissions = context.memberPermissions || member?.permissions;
-  const reply = async content => {
-    if (typeof context.reply === 'function') return context.reply(content);
-    return context.reply?.({ content, ephemeral: true });
-  };
+async function sendPanel(interaction) {
+  const guildId = interaction.guildId || interaction.guild?.id;
+  const channel = interaction.channel || (interaction.channelId ? await interaction.client.channels.fetch(interaction.channelId).catch(() => null) : null);
+  const userId = interaction.user?.id;
+  const member = interaction.member;
+  const permissions = interaction.memberPermissions || member?.permissions;
 
-  if (!guild || !channel || !userId) return reply('❌ Use this command inside a server.');
+  if (!guildId || !channel || !userId) {
+    return interaction.reply({ content: '❌ Use this command inside a server text channel.', ephemeral: true });
+  }
   if (!hasPermission(userId, permissions, MANAGE, member)) {
-    return reply('❌ You need Manage Server permission to post the QOTD submission panel.');
+    return interaction.reply({ content: '❌ You need Manage Server permission to post the QOTD submission panel.', ephemeral: true });
   }
 
   const embed = new EmbedBuilder().setColor(0x3c3c3d).setTitle('QOTD Submissions')
@@ -109,7 +107,7 @@ async function sendPanel(context) {
     .setFooter({ text: 'NRR • Community QOTD' });
   const row = new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(PREFIX + 'open').setLabel('Submit a Question').setEmoji('📝').setStyle(ButtonStyle.Primary));
   await channel.send({ embeds:[embed], components:[row] });
-  return reply('✅ QOTD submission panel posted.');
+  return interaction.reply({ content: '✅ QOTD submission panel posted.', ephemeral: true });
 }
 async function setChannel(message, channelId) {
   if (!hasPermission(message.author.id, message.member?.permissions, MANAGE, message.member)) return message.reply('❌ You need Manage Server permission to set the QOTD channel.');
