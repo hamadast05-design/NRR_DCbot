@@ -27,6 +27,7 @@ const santaGiftSystem = require('./santa-gift');
 const { runExclusive } = require('./game-sessions');
 const crustTest = require('./crust-test');
 const staffQuests = require('./staff-quests');
+const staffSurvey = require('./staff-survey');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
 
@@ -526,6 +527,7 @@ async function handleSay(interaction) {
 async function handleInteraction(interaction) {
   if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
   if (creatorProgram.handles(interaction)) return creatorProgram.handle(interaction);
+  if (await staffSurvey.handle(interaction)) return;
   if (await staffQuests.handle(interaction)) return;
   if (await crustTest.handleInteraction(interaction)) return;
   if (boosterPerks.handles(interaction)) return boosterPerks.handleInteraction(interaction);
@@ -602,4 +604,4 @@ async function handleInteraction(interaction) {
   }
 }
 
-module.exports = { commands, staffRankingCommand, staffQuestCommands: [staffQuests.staffCommand, staffQuests.adminCommand], handleInteraction, handlePrefixMute };
+module.exports = { commands, staffRankingCommand, staffQuestCommands: [staffQuests.staffCommand, staffQuests.adminCommand], staffSurveyCommands: staffSurvey.commands, handleInteraction, handlePrefixMute };
