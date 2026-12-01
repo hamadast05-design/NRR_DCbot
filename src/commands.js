@@ -1,6 +1,7 @@
 const {
   SlashCommandBuilder,
   PermissionFlagsBits,
+  ChannelType,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -45,6 +46,12 @@ const staffRankingCommand = new SlashCommandBuilder()
     .addChoices({ name: 'Messages', value: 'messages' }, { name: 'Punishments', value: 'punishments' }));
 
 const commands = [
+  new SlashCommandBuilder()
+    .setName('say')
+    .setDescription('Send a message to a selected channel.')
+    .addStringOption(o => o.setName('phrase').setDescription('The exact message to send.').setRequired(true).setMaxLength(2000))
+    .addChannelOption(o => o.setName('channel').setDescription('The channel where the message should be sent.')
+      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
   ...creatorProgram.commands,
   ...creatorApplications.commands,
   ...boosterPerks.commands,
@@ -489,6 +496,33 @@ async function handleRoleGiverButton(interaction) {
   }
 }
 
+async function handleSay(interaction) {
+  if (!hasPermission(interaction.user.id, interaction.memberPermissions, PermissionFlagsBits.ManageGuild, interaction.member)) {
+    return interaction.reply({ content: '❌ You need Manage Server permission to use this command.', ephemeral: true });
+  }
+
+  const phrase = interaction.options.getString('phrase', true);
+  const channel = interaction.options.getChannel('channel', true);
+  if (!interaction.guild || channel.guildId !== interaction.guildId || !channel.isTextBased() || typeof channel.send !== 'function') {
+    return interaction.reply({ content: '❌ Please choose a text channel in this server.', ephemeral: true });
+  }
+
+  const botMember = interaction.guild.members.me;
+  const permissions = botMember ? channel.permissionsFor(botMember) : null;
+  if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+    return interaction.reply({ content: '❌ I cannot view or send messages in that channel. Please check my channel permissions.', ephemeral: true });
+  }
+
+  await interaction.deferReply({ ephemeral: true });
+  try {
+    await channel.send({ content: phrase, allowedMentions: { parse: [] } });
+    return interaction.editReply({ content: `✅ Message sent in <#${channel.id}>.` });
+  } catch (error) {
+    console.error('[Say] Message delivery failed:', error);
+    return interaction.editReply({ content: '❌ I could not send the message. Please check the channel permissions and try again.' });
+  }
+}
+
 async function handleInteraction(interaction) {
   if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
   if (creatorProgram.handles(interaction)) return creatorProgram.handle(interaction);
@@ -503,6 +537,7 @@ async function handleInteraction(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('event_submit:modal:')) return eventSystem.submit(interaction, interaction.customId.slice('event_submit:modal:'.length));
 
   if (interaction.isChatInputCommand()) {
+    if (interaction.commandName === 'say') return handleSay(interaction);
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'setup_rolegiver') return setupRoleGiver(interaction);
     if (interaction.commandName === 'gamepanel') return gamePanel.handleCommand(interaction);
