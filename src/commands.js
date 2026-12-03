@@ -502,7 +502,7 @@ async function handleSay(interaction) {
 
   const phrase = interaction.options.getString('phrase', true);
   const channelId = interaction.options.getString('channel_id', true).trim();
-  if (!/^\\d{17,22}$/.test(channelId)) {
+  if (!/^\d{17,22}$/.test(channelId)) {
     return interaction.reply({ content: '❌ Please provide a valid Discord text channel or forum post thread ID.', ephemeral: true });
   }
 
