@@ -1,7 +1,6 @@
 const {
   SlashCommandBuilder,
   PermissionFlagsBits,
-  ChannelType,
   EmbedBuilder,
   ActionRowBuilder,
   ButtonBuilder,
@@ -50,8 +49,7 @@ const commands = [
     .setName('say')
     .setDescription('Send a message to a selected channel.')
     .addStringOption(o => o.setName('phrase').setDescription('The exact message to send.').setRequired(true).setMaxLength(2000))
-    .addChannelOption(o => o.setName('channel').setDescription('The channel where the message should be sent.')
-      .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(true)),
+    .addStringOption(o => o.setName('channel_id').setDescription('Text channel or existing forum post thread ID.').setRequired(true).setMinLength(17).setMaxLength(22)),
   ...creatorProgram.commands,
   ...creatorApplications.commands,
   ...boosterPerks.commands,
@@ -502,15 +500,21 @@ async function handleSay(interaction) {
   }
 
   const phrase = interaction.options.getString('phrase', true);
-  const channel = interaction.options.getChannel('channel', true);
-  if (!interaction.guild || channel.guildId !== interaction.guildId || !channel.isTextBased() || typeof channel.send !== 'function') {
-    return interaction.reply({ content: '❌ Please choose a text channel in this server.', ephemeral: true });
+  const channelId = interaction.options.getString('channel_id', true).trim();
+  if (!/^\\d{17,22}$/.test(channelId)) {
+    return interaction.reply({ content: '❌ Please provide a valid Discord text channel or forum post thread ID.', ephemeral: true });
+  }
+
+  const channel = await interaction.guild?.channels.fetch(channelId).catch(() => null);
+  if (!interaction.guild || !channel || channel.guildId !== interaction.guildId || !channel.isTextBased() || typeof channel.send !== 'function') {
+    return interaction.reply({ content: '❌ I could not find an accessible text channel or existing forum post in this server.', ephemeral: true });
   }
 
   const botMember = interaction.guild.members.me;
   const permissions = botMember ? channel.permissionsFor(botMember) : null;
-  if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
-    return interaction.reply({ content: '❌ I cannot view or send messages in that channel. Please check my channel permissions.', ephemeral: true });
+  const sendPermission = channel.isThread?.() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+  if (!permissions?.has([PermissionFlagsBits.ViewChannel, sendPermission])) {
+    return interaction.reply({ content: '❌ I cannot view or send messages in that channel or thread. Please check my channel permissions.', ephemeral: true });
   }
 
   await interaction.deferReply({ ephemeral: true });
