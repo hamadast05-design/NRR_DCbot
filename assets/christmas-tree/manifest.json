@@ -21,14 +21,16 @@
       "name": "christmas-tree-stage-3-let-there-be-light.png",
       "path": "assets/christmas-tree-stage-3-let-there-be-light.png",
       "url": "https://gcdn.picsart.com/picsart-mcp/bcb88fa4-5139-4340-bbef-57f14fa30acf.png",
-      "source": "Picsart approved render"
+      "source": "Picsart Drive",
+      "sourceFilename": "christmas-tree-stage-3-let-there-be-light.png"
     },
     {
       "stage": 4,
       "name": "christmas-tree-stage-4-festive-spirit.png",
       "path": "assets/christmas-tree-stage-4-festive-spirit.png",
       "url": "https://gcdn.picsart.com/picsart-mcp/7bf47f8f-ed0f-43b3-8296-0958515f6a40.png",
-      "source": "Picsart approved render"
+      "source": "Picsart Drive",
+      "sourceFilename": "101689.png"
     },
     {
       "stage": 5,
@@ -53,7 +55,7 @@
     }
   ],
   "notes": [
-    "All seven stage images are square 1024x1024 or 2048x2048 PNGs.",
-    "The URLs above are Picsart URLs; for bot deployment, prefer repository-relative local paths to avoid external hosting dependencies."
+    "All seven stage images are square PNGs.",
+    "The manifest preserves the Picsart-hosted source URLs. Add repository-local PNG copies before changing bot code to use local paths."
   ]
 }
