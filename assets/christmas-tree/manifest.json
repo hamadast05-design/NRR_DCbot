@@ -1,0 +1,59 @@
+{
+  "project": "NRR Christmas Tree Evolution",
+  "format": "PNG",
+  "stages": [
+    {
+      "stage": 1,
+      "name": "christmas-tree-stage-1-arrival.png",
+      "path": "assets/christmas-tree-stage-1-arrival.png",
+      "url": "https://gcdn.picsart.com/pipeline-output/ad5e89b5-f517-4c8f-a240-c64a8011e411.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 2,
+      "name": "christmas-tree-stage-2-first-decorations.png",
+      "path": "assets/christmas-tree-stage-2-first-decorations.png",
+      "url": "https://gcdn.picsart.com/pipeline-output/0eb6d543-8ec6-4585-b7d5-e0b9d702cc79.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 3,
+      "name": "christmas-tree-stage-3-let-there-be-light.png",
+      "path": "assets/christmas-tree-stage-3-let-there-be-light.png",
+      "url": "https://gcdn.picsart.com/picsart-mcp/bcb88fa4-5139-4340-bbef-57f14fa30acf.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 4,
+      "name": "christmas-tree-stage-4-festive-spirit.png",
+      "path": "assets/christmas-tree-stage-4-festive-spirit.png",
+      "url": "https://gcdn.picsart.com/picsart-mcp/7bf47f8f-ed0f-43b3-8296-0958515f6a40.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 5,
+      "name": "christmas-tree-stage-5-winter-wonderland.png",
+      "path": "assets/christmas-tree-stage-5-winter-wonderland.png",
+      "url": "https://gcdn.picsart.com/pipeline-output/24079087-777a-4027-ad85-5a36b48188e9.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 6,
+      "name": "christmas-tree-stage-6-almost-christmas.png",
+      "path": "assets/christmas-tree-stage-6-almost-christmas.png",
+      "url": "https://gcdn.picsart.com/pipeline-output/7f60a169-e2dd-4939-ba8e-c996996198e4.png",
+      "source": "Picsart approved render"
+    },
+    {
+      "stage": 7,
+      "name": "christmas-tree-stage-7-christmas-day.png",
+      "path": "assets/christmas-tree-stage-7-christmas-day.png",
+      "url": "https://gcdn.picsart.com/pipeline-output/ad2272dd-8234-4b1e-a4b5-f4159c615bcc.png",
+      "source": "Picsart approved render"
+    }
+  ],
+  "notes": [
+    "All seven stage images are square 1024x1024 or 2048x2048 PNGs.",
+    "The URLs above are Picsart URLs; for bot deployment, prefer repository-relative local paths to avoid external hosting dependencies."
+  ]
+}
