@@ -10,10 +10,10 @@ A modular AI character simulation for the NRR Discord bot, powered by the Gemini
 
 ## Collection controls
 
-- NOAM_COLLECTION_NOTICE_ACK: Set to `true` only after the server-wide data-use notice has been published.
+- NOAM_COLLECTION_NOTICE_ACKNOWLEDGED: Set to `true` only after the server-wide data-use notice has been published.
 - NOAM_COLLECTION_ENABLED: Live-collection kill switch. Set to `true` to collect new eligible public messages; set to `false` to stop live collection.
 
-The code also accepts the legacy `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED` name for the notice acknowledgement.
+The code also accepts the shorter `NOAM_COLLECTION_NOTICE_ACK` name as an alias.
 
 ## Repository configuration
 
@@ -50,7 +50,7 @@ Do not add guesses or private staff/member information. Add a source/date in the
 ## Privacy-first activation
 
 1. Publish a server-wide notice explaining that eligible public messages from the last 12 months may be processed by this AI knowledge feature, that sensitive content is filtered, and that members can use !noam-optout at any time.
-2. After the notice has been published, set `NOAM_COLLECTION_NOTICE_ACK=true` in Railway.
+2. After the notice has been published, set `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true` in Railway.
 3. Run `!noam-collect` in the NRR server as a member with Manage Server permission. Collection resumes from saved per-channel cursors.
 4. Set `NOAM_COLLECTION_ENABLED=true` to include new eligible public messages going forward. Set it to `false` to stop live collection.
 5. Use `!noam-status` and `!noam-diagnose` to inspect collection and runtime health.
