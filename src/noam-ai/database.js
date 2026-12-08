@@ -1,4 +1,5 @@
 const db = require('../db');
+const { config } = require('./config');
 
 async function migrate() {
   await db.query(`
