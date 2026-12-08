@@ -36,7 +36,7 @@ const config = {
   cooldownMs: 7000,
   maxOutputTokens: Math.max(256, Number.parseInt(process.env.NOAM_AI_MAX_OUTPUT_TOKENS || '1024', 10) || 1024),
   historyLimit: 8,
-  // Support the current short Railway name and the previous documented name.
+  // Accept the canonical acknowledged flag and its shorter alias.
   collectionNoticeAcknowledged:
     (process.env.NOAM_COLLECTION_NOTICE_ACKNOWLEDGED ?? process.env.NOAM_COLLECTION_NOTICE_ACK) === 'true',
   collectionEnabled: process.env.NOAM_COLLECTION_ENABLED === 'true',
