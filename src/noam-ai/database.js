@@ -1,4 +1,5 @@
 const db = require('../db');
+const { config } = require('./config');
 
 async function migrate() {
   await db.query(`
@@ -285,7 +286,7 @@ async function collectionStats() {
     FROM noam_ai_collection_state
   `);
   const e=await db.query(`SELECT channel_id,target_type,last_error,updated_at FROM noam_ai_collection_state WHERE status='failed' ORDER BY updated_at DESC LIMIT 8`);
-  const k=await db.query('SELECT COUNT(*)::int AS curated_count FROM noam_ai_curated_knowledge WHERE guild_id=$1',[process.env.DISCORD_GUILD_ID || '']);
+  const k=await db.query('SELECT COUNT(*)::int AS curated_count FROM noam_ai_curated_knowledge WHERE guild_id=$1',[config.guildId]);
   return {...(r.rows[0]||{}),...(s.rows[0]||{}),failures:e.rows,curated_count:k.rows[0]?.curated_count||0};
 }
 async function databaseDiagnostics() {
