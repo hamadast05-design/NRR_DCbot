@@ -40,6 +40,24 @@ async function migrate() {
     DELETE FROM santa_custom_gifts
     WHERE EXISTS (SELECT 1 FROM first_run);
 
+
+    CREATE TABLE IF NOT EXISTS christmas_tree_state (
+      guild_id TEXT PRIMARY KEY,
+      tree_level INTEGER NOT NULL DEFAULT 1 CHECK (tree_level >= 1),
+      progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 4),
+      total_waterings BIGINT NOT NULL DEFAULT 0 CHECK (total_waterings >= 0),
+      last_watered_by TEXT,
+      last_watered_at TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS christmas_tree_member_cooldowns (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      last_watered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (guild_id, user_id)
+    );
+
     CREATE TABLE IF NOT EXISTS event_configs (
       id BIGSERIAL PRIMARY KEY,
       guild_id TEXT NOT NULL,
@@ -703,6 +721,90 @@ async function claimStealNoStealDecision(gameId) {
 async function deleteStealNoStealGame(gameId) {
   const result = await query('DELETE FROM steal_no_steal_games WHERE game_id = $1', [gameId]);
   console.info('[StealOrNoSteal][DB] Deleted', { gameId, rowCount: result.rowCount });
+}
+
+
+async function waterChristmasTree({ guildId, userId, cooldownMs = 12 * 60 * 60 * 1000 }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`
+      INSERT INTO christmas_tree_state (guild_id)
+      VALUES ($1)
+      ON CONFLICT (guild_id) DO NOTHING
+    `, [guildId]);
+    const stateResult = await client.query(`
+      SELECT tree_level, progress, total_waterings, last_watered_by, last_watered_at
+      FROM christmas_tree_state
+      WHERE guild_id = $1
+      FOR UPDATE
+    `, [guildId]);
+
+    await client.query(`
+      INSERT INTO christmas_tree_member_cooldowns (guild_id, user_id)
+      VALUES ($1, $2)
+      ON CONFLICT (guild_id, user_id) DO NOTHING
+    `, [guildId, userId]);
+    const memberResult = await client.query(`
+      SELECT last_watered_at
+      FROM christmas_tree_member_cooldowns
+      WHERE guild_id = $1 AND user_id = $2
+      FOR UPDATE
+    `, [guildId, userId]);
+
+    const lastWateredAt = memberResult.rows[0]?.last_watered_at;
+    if (lastWateredAt) {
+      const elapsed = Date.now() - new Date(lastWateredAt).getTime();
+      if (elapsed < cooldownMs) {
+        await client.query('ROLLBACK');
+        return { ok: false, reason: 'cooldown', remainingMs: cooldownMs - elapsed };
+      }
+    }
+
+    await client.query(`
+      UPDATE christmas_tree_member_cooldowns
+      SET last_watered_at = NOW()
+      WHERE guild_id = $1 AND user_id = $2
+    `, [guildId, userId]);
+
+    const current = stateResult.rows[0];
+    const nextProgress = Number(current.progress) + 1;
+    const leveledUp = nextProgress >= 5;
+    const updated = await client.query(`
+      UPDATE christmas_tree_state
+      SET tree_level = tree_level + $2,
+          progress = $3,
+          total_waterings = total_waterings + 1,
+          last_watered_by = $4,
+          last_watered_at = NOW(),
+          updated_at = NOW()
+      WHERE guild_id = $1
+      RETURNING tree_level, progress, total_waterings, last_watered_by, last_watered_at
+    `, [guildId, leveledUp ? 1 : 0, leveledUp ? 0 : nextProgress, userId]);
+
+    await client.query('COMMIT');
+    return { ok: true, leveledUp, state: updated.rows[0] };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function getChristmasTreeState(guildId) {
+  const result = await query(`
+    SELECT tree_level, progress, total_waterings, last_watered_by, last_watered_at
+    FROM christmas_tree_state
+    WHERE guild_id = $1
+  `, [guildId]);
+  return result.rows[0] || {
+    tree_level: 1,
+    progress: 0,
+    total_waterings: 0,
+    last_watered_by: null,
+    last_watered_at: null,
+  };
 }
 
 async function close() {
