@@ -854,4 +854,6 @@ module.exports = {
   getAnnihilateByRunnerGlobal,
   createAnnihilateSession,
   endAnnihilateSession,
+  waterChristmasTree,
+  getChristmasTreeState,
 };
