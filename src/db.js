@@ -54,9 +54,11 @@ async function migrate() {
     CREATE TABLE IF NOT EXISTS christmas_tree_member_cooldowns (
       guild_id TEXT NOT NULL,
       user_id TEXT NOT NULL,
-      last_watered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_watered_at TIMESTAMPTZ,
       PRIMARY KEY (guild_id, user_id)
     );
+    ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP NOT NULL;
+    ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP DEFAULT;
 
     CREATE TABLE IF NOT EXISTS event_configs (
       id BIGSERIAL PRIMARY KEY,
