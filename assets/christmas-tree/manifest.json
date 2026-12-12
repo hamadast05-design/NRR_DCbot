@@ -1,0 +1,101 @@
+{
+  "project": "NRR Christmas Tree Evolution",
+  "format": "PNG",
+  "stages": [
+    {
+      "stage": 1,
+      "name": "christmas-tree-stage-1-arrival.png",
+      "path": "assets/christmas-tree-stage-1-arrival.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/a2b6f279-2635-4107-8daa-dfedf7996bd0.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-10"
+    },
+    {
+      "stage": 2,
+      "name": "christmas-tree-stage-2-first-decorations.png",
+      "path": "assets/christmas-tree-stage-2-first-decorations.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/3fbb599e-44e5-4d09-9157-76b786183114.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-12"
+    },
+    {
+      "stage": 3,
+      "name": "christmas-tree-stage-3-let-there-be-light.png",
+      "path": "assets/christmas-tree-stage-3-let-there-be-light.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/69a3ccaa-8a31-4380-bd9e-e98e4ffb25c3.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-15"
+    },
+    {
+      "stage": 4,
+      "name": "christmas-tree-stage-4-festive-spirit.png",
+      "path": "assets/christmas-tree-stage-4-festive-spirit.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/11982f8d-58fb-4d0c-bbe0-5904e24c17c1.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-17"
+    },
+    {
+      "stage": 5,
+      "name": "christmas-tree-stage-5-winter-wonderland.png",
+      "path": "assets/christmas-tree-stage-5-winter-wonderland.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/ad2e014b-2fe5-4d7c-9a9c-946ca4c3b978.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-19"
+    },
+    {
+      "stage": 6,
+      "name": "christmas-tree-stage-6-almost-christmas.png",
+      "path": "assets/christmas-tree-stage-6-almost-christmas.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/f59f25b5-7588-4f58-aff6-791115f46e6c.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-23"
+    },
+    {
+      "stage": 7,
+      "name": "christmas-tree-stage-7-christmas-day.png",
+      "path": "assets/christmas-tree-stage-7-christmas-day.png",
+      "url": "https://cdn.imageurlgenerator.com/uploads/d0c3d237-e138-429c-be8d-a00a6f33697b.png",
+      "source": "User-provided image URL",
+      "availableFrom": "2026-12-25"
+    }
+  ],
+  "notes": [
+    "All seven stage images are intended to be square PNGs.",
+    "The manifest records the supplied hosted image URLs. Repository-local PNG copies still need to be added before bot code switches to local paths."
+  ],
+  "schedule": {
+    "timezone": "Asia/Riyadh",
+    "year": 2026,
+    "description": "The displayed image advances by calendar date, independently of community watering level.",
+    "stages": [
+      {
+        "stage": 1,
+        "availableFrom": "2026-12-10"
+      },
+      {
+        "stage": 2,
+        "availableFrom": "2026-12-12"
+      },
+      {
+        "stage": 3,
+        "availableFrom": "2026-12-15"
+      },
+      {
+        "stage": 4,
+        "availableFrom": "2026-12-17"
+      },
+      {
+        "stage": 5,
+        "availableFrom": "2026-12-19"
+      },
+      {
+        "stage": 6,
+        "availableFrom": "2026-12-23"
+      },
+      {
+        "stage": 7,
+        "availableFrom": "2026-12-25"
+      }
+    ]
+  }
+}

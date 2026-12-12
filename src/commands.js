@@ -24,6 +24,7 @@ const gamePanel = require('./game-panel');
 const boosterPerks = require('./booster-perks');
 const santaGiftSystem = require('./santa-gift');
 const christmasGiftSystem = require('./christmas-gift');
+const christmasTreeSystem = require('./christmas-tree');
 const { runExclusive } = require('./game-sessions');
 const crustTest = require('./crust-test');
 const staffQuests = require('./staff-quests');
@@ -58,6 +59,7 @@ const commands = [
   gamePanel.command,
   santaGiftSystem.command,
   christmasGiftSystem.command,
+  christmasTreeSystem.command,
   new SlashCommandBuilder()
     .setName('setup_rolegiver')
     .setDescription('Post a button that lets members receive a role.')
@@ -547,6 +549,7 @@ async function handleInteraction(interaction) {
   if (interaction.isChatInputCommand()) {
     if (interaction.commandName === 'say') return handleSay(interaction);
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
+    if (interaction.commandName === 'water_tree') return christmasTreeSystem.handleCommand(interaction);
     if (interaction.commandName === 'gift') return christmasGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'setup_rolegiver') return setupRoleGiver(interaction);
     if (interaction.commandName === 'gamepanel') return gamePanel.handleCommand(interaction);
