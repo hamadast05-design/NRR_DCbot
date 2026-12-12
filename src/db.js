@@ -59,6 +59,15 @@ async function migrate() {
     ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP NOT NULL;
     ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP DEFAULT;
 
+    CREATE TABLE IF NOT EXISTS christmas_gifts (
+      id BIGSERIAL PRIMARY KEY,
+      guild_id TEXT NOT NULL,
+      giver_id TEXT NOT NULL,
+      recipient_id TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_christmas_gifts_leaderboard
+      ON christmas_gifts(guild_id, recipient_id);
 
     CREATE TABLE IF NOT EXISTS event_configs (
       id BIGSERIAL PRIMARY KEY,
@@ -809,6 +818,31 @@ async function getChristmasTreeState(guildId) {
 }
 
 
+async function recordChristmasGift({ guildId, giverId, recipientId }) {
+  const result = await query(`
+    INSERT INTO christmas_gifts (guild_id, giver_id, recipient_id)
+    VALUES ($1, $2, $3)
+    RETURNING id
+  `, [guildId, giverId, recipientId]);
+  return result.rows[0];
+}
+
+async function deleteChristmasGift(id) {
+  await query('DELETE FROM christmas_gifts WHERE id = $1', [id]);
+}
+
+async function getChristmasGiftsLeaderboard(guildId, limit = 10) {
+  const result = await query(`
+    SELECT recipient_id, COUNT(*)::BIGINT AS gift_count
+    FROM christmas_gifts
+    WHERE guild_id = $1
+    GROUP BY recipient_id
+    ORDER BY COUNT(*) DESC, recipient_id ASC
+    LIMIT $2
+  `, [guildId, limit]);
+  return result.rows;
+}
+
 async function close() {
   await pool.end();
 }
@@ -858,4 +892,7 @@ module.exports = {
   endAnnihilateSession,
   waterChristmasTree,
   getChristmasTreeState,
+  recordChristmasGift,
+  deleteChristmasGift,
+  getChristmasGiftsLeaderboard,
 };
