@@ -40,7 +40,6 @@ async function migrate() {
     DELETE FROM santa_custom_gifts
     WHERE EXISTS (SELECT 1 FROM first_run);
 
-
     CREATE TABLE IF NOT EXISTS christmas_tree_state (
       guild_id TEXT PRIMARY KEY,
       tree_level INTEGER NOT NULL DEFAULT 1 CHECK (tree_level >= 1),
@@ -59,6 +58,7 @@ async function migrate() {
     );
     ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP NOT NULL;
     ALTER TABLE christmas_tree_member_cooldowns ALTER COLUMN last_watered_at DROP DEFAULT;
+
 
     CREATE TABLE IF NOT EXISTS event_configs (
       id BIGSERIAL PRIMARY KEY,
@@ -725,7 +725,6 @@ async function deleteStealNoStealGame(gameId) {
   console.info('[StealOrNoSteal][DB] Deleted', { gameId, rowCount: result.rowCount });
 }
 
-
 async function waterChristmasTree({ guildId, userId, cooldownMs = 12 * 60 * 60 * 1000 }) {
   const client = await pool.connect();
   try {
@@ -808,6 +807,7 @@ async function getChristmasTreeState(guildId) {
     last_watered_at: null,
   };
 }
+
 
 async function close() {
   await pool.end();
