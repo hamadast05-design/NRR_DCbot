@@ -59,6 +59,7 @@ const commands = [
   gamePanel.command,
   santaGiftSystem.command,
   christmasGiftSystem.command,
+  christmasGiftSystem.leaderboardCommand,
   christmasTreeSystem.command,
   new SlashCommandBuilder()
     .setName('setup_rolegiver')
@@ -551,6 +552,7 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'water_tree') return christmasTreeSystem.handleCommand(interaction);
     if (interaction.commandName === 'gift') return christmasGiftSystem.handleCommand(interaction);
+    if (interaction.commandName === 'gift_leaderboard') return christmasGiftSystem.handleLeaderboardCommand(interaction);
     if (interaction.commandName === 'setup_rolegiver') return setupRoleGiver(interaction);
     if (interaction.commandName === 'gamepanel') return gamePanel.handleCommand(interaction);
     if (interaction.commandName === 'make_news') return newsSystem.sendCustom(interaction);
