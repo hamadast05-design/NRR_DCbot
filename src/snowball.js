@@ -35,12 +35,17 @@ function getStreakMessage(guildId, userId, now = Date.now()) {
 function buildEmbed(attackerId, targetId, guildId) {
   const streak = getStreakMessage(guildId, attackerId);
   const description = streak || PHRASES[Math.floor(Math.random() * PHRASES.length)](attackerId, targetId);
-  return new EmbedBuilder().setColor(COLOR).setTitle('❄️ Snowball Fight!').setDescription(description).setFooter({ text: 'NRR • Winter Mayhem' }).setTimestamp();
+  return new EmbedBuilder()
+    .setColor(COLOR)
+    .setDescription(`**${description}**\\n\\n━━━━━━━━━━━━━━━━━━━━`);
 }
 
 function buildComponents(attackerId, targetId) {
   return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(`snowball:throw:${attackerId}:${targetId}`).setLabel('Throw Back ❄️').setStyle(ButtonStyle.Primary)
+    new ButtonBuilder()
+      .setCustomId(`snowball:throw:${attackerId}:${targetId}`)
+      .setLabel('Throw Back ❄️')
+      .setStyle(ButtonStyle.Secondary)
   )];
 }
 
@@ -70,8 +75,8 @@ async function handleCommand(interaction) {
 }
 
 async function handlePrefixMessage(message) {
-  if (!message.guild || message.author.bot || message.webhookId || !/^!snowball\b/i.test(message.content.trim())) return false;
-  const match = message.content.trim().match(/^!snowball\s+<@!?(\d+)>\s*$/i);
+  if (!message.guild || message.author.bot || message.webhookId || !/^!snowball\\b/i.test(message.content.trim())) return false;
+  const match = message.content.trim().match(/^!snowball\\s+<@!?(\\d+)>\\s*$/i);
   if (!match) {
     await message.reply('Usage: `!snowball @user`').catch(() => {});
     return true;
