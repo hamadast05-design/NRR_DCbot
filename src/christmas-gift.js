@@ -87,7 +87,7 @@ async function handleLeaderboardCommand(interaction) {
         embed.addFields({ name: '✦ THE TOP 10', value: remaining, inline: false });
       }
       embed.addFields({
-        name: '📦 GIFTS TRACKED',
+        name: '📦 GIFTS IN TOP 10',
         value: `**${rows.reduce((total, row) => total + Number(row.gift_count), 0)}** across the displayed rankings`,
         inline: false,
       });
