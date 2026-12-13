@@ -27,14 +27,14 @@ async function handleCommand(interaction) {
   if (recipient.bot) return interaction.reply({ content: 'Christmas gifts are for server members, not bots. 🎄', ephemeral: true });
 
   const safePhrase = phrase
-    .replace(/@everyone/gi, '@\\u200beveryone')
-    .replace(/@here/gi, '@\\u200bhere');
+    .replace(/@everyone/gi, '@\u200beveryone')
+    .replace(/@here/gi, '@\u200bhere');
   const message = [
     '🎁 **A Christmas Gift!**',
     '',
     `<@${interaction.user.id}> gifted <@${recipient.id}>:`,
     `> **${safePhrase}**`,
-  ].join('\\n');
+  ].join('\n');
 
   let giftRecord;
   try {
@@ -73,7 +73,7 @@ async function handleLeaderboardCommand(interaction) {
         const count = Number(entry.row.gift_count);
         embed.addFields({
           name: `${entry.medal} ${entry.label}`,
-          value: `<@${entry.row.recipient_id}>\\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`,
+          value: `<@${entry.row.recipient_id}>\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`,
           inline: true,
         });
       }
@@ -83,7 +83,7 @@ async function handleLeaderboardCommand(interaction) {
           const rank = String(index + 4).padStart(2, '0');
           const count = Number(row.gift_count);
           return `\`#${rank}\`  <@${row.recipient_id}>  ·  **${count}**`;
-        }).join('\\n');
+        }).join('\n');
         embed.addFields({ name: '✦ THE TOP 10', value: remaining, inline: false });
       }
       embed.addFields({
