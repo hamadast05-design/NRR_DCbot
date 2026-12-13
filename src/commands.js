@@ -25,6 +25,7 @@ const boosterPerks = require('./booster-perks');
 const santaGiftSystem = require('./santa-gift');
 const christmasGiftSystem = require('./christmas-gift');
 const christmasTreeSystem = require('./christmas-tree');
+const snowballSystem = require('./snowball');
 const { runExclusive } = require('./game-sessions');
 const crustTest = require('./crust-test');
 const staffQuests = require('./staff-quests');
@@ -61,6 +62,7 @@ const commands = [
   christmasGiftSystem.command,
   christmasGiftSystem.leaderboardCommand,
   christmasTreeSystem.command,
+  snowballSystem.command,
   new SlashCommandBuilder()
     .setName('setup_rolegiver')
     .setDescription('Post a button that lets members receive a role.')
@@ -534,6 +536,8 @@ async function handleSay(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (interaction.isButton() && interaction.customId.startsWith('christmas_tree:')) return christmasTreeSystem.handleButton(interaction);
+  if (interaction.isButton() && interaction.customId.startsWith('snowball:')) return snowballSystem.handleButton(interaction);
   if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
   if (creatorProgram.handles(interaction)) return creatorProgram.handle(interaction);
   if (await staffSurvey.handle(interaction)) return;
@@ -551,6 +555,7 @@ async function handleInteraction(interaction) {
     if (interaction.commandName === 'say') return handleSay(interaction);
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'water_tree') return christmasTreeSystem.handleCommand(interaction);
+    if (interaction.commandName === 'snowball') return snowballSystem.handleCommand(interaction);
     if (interaction.commandName === 'gift') return christmasGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'gift_leaderboard') return christmasGiftSystem.handleLeaderboardCommand(interaction);
     if (interaction.commandName === 'setup_rolegiver') return setupRoleGiver(interaction);
