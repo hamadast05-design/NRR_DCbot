@@ -69,6 +69,15 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS idx_christmas_gifts_leaderboard
       ON christmas_gifts(guild_id, recipient_id);
 
+    CREATE TABLE IF NOT EXISTS christmas_tree_member_stats (
+      guild_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      watering_count BIGINT NOT NULL DEFAULT 0 CHECK (watering_count >= 0),
+      PRIMARY KEY (guild_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_christmas_tree_member_stats_top
+      ON christmas_tree_member_stats(guild_id, watering_count DESC);
+
     CREATE TABLE IF NOT EXISTS event_configs (
       id BIGSERIAL PRIMARY KEY,
       guild_id TEXT NOT NULL,
@@ -777,6 +786,13 @@ async function waterChristmasTree({ guildId, userId, cooldownMs = 12 * 60 * 60 *
       WHERE guild_id = $1 AND user_id = $2
     `, [guildId, userId]);
 
+    await client.query(`
+      INSERT INTO christmas_tree_member_stats (guild_id, user_id, watering_count)
+      VALUES ($1, $2, 1)
+      ON CONFLICT (guild_id, user_id)
+      DO UPDATE SET watering_count = christmas_tree_member_stats.watering_count + 1
+    `, [guildId, userId]);
+
     const current = stateResult.rows[0];
     const nextProgress = Number(current.progress) + 1;
     const leveledUp = nextProgress >= 5;
@@ -800,6 +816,18 @@ async function waterChristmasTree({ guildId, userId, cooldownMs = 12 * 60 * 60 *
   } finally {
     client.release();
   }
+}
+
+async function getChristmasTreeTopWaterer(guildId) {
+  const result = await query(`
+    SELECT user_id, watering_count
+    FROM christmas_tree_member_stats
+    WHERE guild_id = $1
+    ORDER BY watering_count DESC, user_id ASC
+    LIMIT 1
+  `, [guildId]);
+  const row = result.rows[0];
+  return row ? { user_id: row.user_id, watering_count: Number(row.watering_count) } : null;
 }
 
 async function getChristmasTreeState(guildId) {
@@ -892,6 +920,7 @@ module.exports = {
   endAnnihilateSession,
   waterChristmasTree,
   getChristmasTreeState,
+  getChristmasTreeTopWaterer,
   recordChristmasGift,
   deleteChristmasGift,
   getChristmasGiftsLeaderboard,
