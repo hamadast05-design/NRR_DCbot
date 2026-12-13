@@ -37,7 +37,7 @@ function buildEmbed(attackerId, targetId, guildId) {
   const description = streak || PHRASES[Math.floor(Math.random() * PHRASES.length)](attackerId, targetId);
   return new EmbedBuilder()
     .setColor(COLOR)
-    .setDescription(`**${description}**\\n\\n━━━━━━━━━━━━━━━━━━━━`);
+    .setDescription(`**${description}**\n\n━━━━━━━━━━━━━━━━━━━━`);
 }
 
 function buildComponents(attackerId, targetId) {
@@ -75,8 +75,8 @@ async function handleCommand(interaction) {
 }
 
 async function handlePrefixMessage(message) {
-  if (!message.guild || message.author.bot || message.webhookId || !/^!snowball\\b/i.test(message.content.trim())) return false;
-  const match = message.content.trim().match(/^!snowball\\s+<@!?(\\d+)>\\s*$/i);
+  if (!message.guild || message.author.bot || message.webhookId || !/^!snowball\b/i.test(message.content.trim())) return false;
+  const match = message.content.trim().match(/^!snowball\s+<@!?(\d+)>\s*$/i);
   if (!match) {
     await message.reply('Usage: `!snowball @user`').catch(() => {});
     return true;
