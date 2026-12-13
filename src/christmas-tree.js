@@ -51,13 +51,13 @@ function buildTreeContainer(state, userId, topWaterer, leveledUp = false) {
   const container = new ContainerBuilder().setAccentColor(0x7CC6FE);
   container.addTextDisplayComponents(
     new TextDisplayBuilder().setContent('# ◈ Christmas Tree Growth'),
-    new TextDisplayBuilder().setContent(`<@${userId}> has watered the Christmas Tree!\\n-# Every 5 waterings grows the tree by 1 level.`)
+    new TextDisplayBuilder().setContent(`<@${userId}> has watered the Christmas Tree!\n-# Every 5 waterings grows the tree by 1 level.`)
   );
   container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   container.addTextDisplayComponents(
-    new TextDisplayBuilder().setContent(`**✦ Tree Level**\\nLevel ${state.tree_level}     •     **◈ Total Waterings**\\n${state.total_waterings}`),
-    new TextDisplayBuilder().setContent(`**▸ Growth Progress**\\n${progressBar}`),
-    new TextDisplayBuilder().setContent(`**✦ Top Caretaker**\\n${topWaterer ? `<@${topWaterer.user_id}> • **${topWaterer.watering_count}** waterings` : 'No waterings yet'}`)
+    new TextDisplayBuilder().setContent(`**✦ Tree Level**\nLevel ${state.tree_level}     •     **◈ Total Waterings**\n${state.total_waterings}`),
+    new TextDisplayBuilder().setContent(`**▸ Growth Progress**\n${progressBar}`),
+    new TextDisplayBuilder().setContent(`**✦ Top Caretaker**\n${topWaterer ? `<@${topWaterer.user_id}> • **${topWaterer.watering_count}** waterings` : 'No waterings yet'}`)
   );
   container.addMediaGalleryComponents(
     new MediaGalleryBuilder().addItems(
