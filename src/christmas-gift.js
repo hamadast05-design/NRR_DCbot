@@ -1,4 +1,11 @@
-const { SlashCommandBuilder, EmbedBuilder } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  MessageFlags,
+} = require('discord.js');
 const { config } = require('./config');
 const db = require('./db');
 
@@ -40,7 +47,8 @@ async function handleCommand(interaction) {
   try {
     giftRecord = await db.recordChristmasGift({ guildId: interaction.guildId, giverId: interaction.user.id, recipientId: recipient.id });
     return await interaction.reply({
-      content: message,
+      components: [new TextDisplayBuilder().setContent(message)],
+      flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [], users: [interaction.user.id, recipient.id], repliedUser: false },
     });
   } catch (error) {
@@ -55,46 +63,53 @@ async function handleLeaderboardCommand(interaction) {
   if (!isAllowedGuild(interaction)) return interaction.reply({ content: '🎄 The Christmas gifts leaderboard is only available inside NRR.', ephemeral: true });
   try {
     const rows = await db.getChristmasGiftsLeaderboard(interaction.guildId, LEADERBOARD_LIMIT);
-    const embed = new EmbedBuilder()
-      .setColor(0xF5C451)
-      .setTitle('🏆 Christmas Gift Hall of Fame')
-      .setDescription('**The members spreading the most festive cheer.**');
+    const container = new ContainerBuilder().setAccentColor(0xF5C451);
+    container.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent('# 🏆 Christmas Gift Hall of Fame'),
+      new TextDisplayBuilder().setContent('The members spreading the most festive cheer.')
+    );
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
 
     if (!rows.length) {
-      embed.setDescription('No gifts have been recorded yet. Be the first to spread some festive cheer! 🎅');
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('🎅 **No gifts have been recorded yet.**\nBe the first to spread some festive cheer!'));
     } else {
       const podium = [
-        { medal: '🥇', label: '1ST PLACE', row: rows[0] },
-        { medal: '🥈', label: '2ND PLACE', row: rows[1] },
-        { medal: '🥉', label: '3RD PLACE', row: rows[2] },
+        { medal: '🥇', label: 'FIRST PLACE', row: rows[0] },
+        { medal: '🥈', label: 'SECOND PLACE', row: rows[1] },
+        { medal: '🥉', label: 'THIRD PLACE', row: rows[2] },
       ].filter(entry => entry.row);
 
       for (const entry of podium) {
         const count = Number(entry.row.gift_count);
-        embed.addFields({
-          name: `${entry.medal} ${entry.label}`,
-          value: `<@${entry.row.recipient_id}>\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`,
-          inline: true,
-        });
+        container.addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`## ${entry.medal} ${entry.label}\n<@${entry.row.recipient_id}>\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`)
+        );
       }
 
       if (rows.length > 3) {
+        container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
         const remaining = rows.slice(3).map((row, index) => {
           const rank = String(index + 4).padStart(2, '0');
           const count = Number(row.gift_count);
-          return `\`#${rank}\`  <@${row.recipient_id}>  ·  **${count}**`;
+          return `**#${rank}**  <@${row.recipient_id}>  ·  **${count}**`;
         }).join('\n');
-        embed.addFields({ name: '✦ THE TOP 10', value: remaining, inline: false });
+        container.addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`### ✦ THE TOP 10\n${remaining}`)
+        );
       }
-      embed.addFields({
-        name: '📦 GIFTS IN TOP 10',
-        value: `**${rows.reduce((total, row) => total + Number(row.gift_count), 0)}** across the displayed rankings`,
-        inline: false,
-      });
+
+      const total = rows.reduce((sum, row) => sum + Number(row.gift_count), 0);
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+      container.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`-# 📦 ${total} gifts across the displayed rankings • All-time`)
+      );
     }
 
-    embed.setFooter({ text: 'NRR • Christmas Celebration • All-time rankings' }).setTimestamp();
-    return interaction.reply({ embeds: [embed], allowedMentions: { parse: [] } });
+    return interaction.reply({
+      components: [container],
+      flags: MessageFlags.IsComponentsV2,
+      allowedMentions: { parse: [] },
+    });
   } catch (error) {
     console.error('[ChristmasGift] Leaderboard error:', error);
     return interaction.reply({ content: '❌ I could not load the Christmas gifts leaderboard right now.', ephemeral: true });

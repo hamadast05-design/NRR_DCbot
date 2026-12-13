@@ -1,4 +1,14 @@
-const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+} = require('discord.js');
 const { config } = require('./config');
 
 const COLOR = 0x74C0FC;
@@ -32,21 +42,27 @@ function getStreakMessage(guildId, userId, now = Date.now()) {
   return null;
 }
 
-function buildEmbed(attackerId, targetId, guildId) {
-  const streak = getStreakMessage(guildId, attackerId);
-  const description = streak || PHRASES[Math.floor(Math.random() * PHRASES.length)](attackerId, targetId);
-  return new EmbedBuilder()
-    .setColor(COLOR)
-    .setDescription(`**${description}**\n\n━━━━━━━━━━━━━━━━━━━━`);
-}
-
-function buildComponents(attackerId, targetId) {
-  return [new ActionRowBuilder().addComponents(
+function buildComponents(attackerId, targetId, description) {
+  const container = new ContainerBuilder().setAccentColor(COLOR);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${description}**`));
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`snowball:throw:${attackerId}:${targetId}`)
       .setLabel('Throw Back ❄️')
       .setStyle(ButtonStyle.Secondary)
-  )];
+  ));
+  return container;
+}
+
+function buildPayload(attackerId, targetId, guildId) {
+  const streak = getStreakMessage(guildId, attackerId);
+  const description = streak || PHRASES[Math.floor(Math.random() * PHRASES.length)](attackerId, targetId);
+  return {
+    components: [buildComponents(attackerId, targetId, description)],
+    flags: MessageFlags.IsComponentsV2,
+    allowedMentions: { parse: [] },
+  };
 }
 
 function validateTarget(attacker, target) {
@@ -61,9 +77,7 @@ async function sendSnowball(destination, guildId, attacker, target) {
     if (destination.reply) return destination.reply({ content: invalid, ephemeral: true });
     return destination.reply(invalid).catch(() => {});
   }
-  const embed = buildEmbed(attacker.id, target.id, guildId);
-  const components = buildComponents(attacker.id, target.id);
-  const payload = { embeds: [embed], components, allowedMentions: { parse: [] } };
+  const payload = buildPayload(attacker.id, target.id, guildId);
   if (destination.isChatInputCommand?.()) return destination.reply(payload);
   return destination.channel.send(payload);
 }
@@ -105,12 +119,8 @@ async function handleButton(interaction) {
   const attacker = interaction.user;
   const target = await interaction.client.users.fetch(attackerId).catch(() => null);
   if (!target) return interaction.reply({ content: 'Your opponent is no longer available.', ephemeral: true });
-  const embed = buildEmbed(attacker.id, target.id, interaction.guildId);
-  return interaction.update({
-    embeds: [embed],
-    components: buildComponents(attacker.id, target.id),
-    allowedMentions: { parse: [] },
-  });
+  const payload = buildPayload(attacker.id, target.id, interaction.guildId);
+  return interaction.update(payload);
 }
 
 module.exports = { command, handleCommand, handlePrefixMessage, handleButton };
