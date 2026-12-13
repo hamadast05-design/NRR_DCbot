@@ -77,8 +77,9 @@ async function handlePrefixMessage(message) {
     return true;
   }
   if (message.guild.id !== config.guildId) return true;
-  const target = await message.client.users.fetch(match[1]).catch(() => null);
-  if (!target) {
+  const targetMember = await message.guild.members.fetch(match[1]).catch(() => null);
+  const target = targetMember?.user;
+  if (!targetMember || !target) {
     await message.reply('I could not find that member.').catch(() => {});
     return true;
   }
