@@ -1,4 +1,16 @@
-const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+} = require('discord.js');
 const db = require('./db');
 const { config } = require('./config');
 const treeManifest = require('../assets/christmas-tree/manifest.json');
@@ -32,36 +44,34 @@ function formatRemaining(ms) {
   return hours ? `${hours}h ${minutes}m` : `${Math.max(1, minutes)}m`;
 }
 
-function buildComponents() {
-  return [new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(BUTTON_ID).setLabel('Water Tree').setEmoji('💧').setStyle(ButtonStyle.Success)
-  )];
-}
-
-function buildEmbed(state, userId, topWaterer, leveledUp = false) {
+function buildTreeContainer(state, userId, topWaterer, leveledUp = false) {
   const progress = Number(state.progress);
   const progressBar = `\`${'▰'.repeat(progress)}${'▱'.repeat(WATERINGS_PER_LEVEL - progress)}  ${progress}/${WATERINGS_PER_LEVEL}\``;
   const currentStage = getCurrentTreeStage();
-  const description = `<@${userId}> has watered the Christmas Tree!\n-# Every 5 waterings grows the tree by 1 level.`;
-  const embed = new EmbedBuilder()
-    .setColor(0x7CC6FE)
-    .setTitle('◈ Christmas Tree Growth')
-    .setDescription(description)
-    .addFields(
-      { name: '✦ Tree Level', value: `**Level ${state.tree_level}**`, inline: true },
-      { name: '◈ Total Waterings', value: `**${state.total_waterings}**`, inline: true },
-      { name: '▸ Growth Progress', value: progressBar, inline: false },
-      { name: '✦ Top Caretaker', value: topWaterer ? `<@${topWaterer.user_id}> • **${topWaterer.watering_count}** waterings` : 'No waterings yet', inline: false },
+  const container = new ContainerBuilder().setAccentColor(0x7CC6FE);
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent('# ◈ Christmas Tree Growth'),
+    new TextDisplayBuilder().setContent(`<@${userId}> has watered the Christmas Tree!\\n-# Every 5 waterings grows the tree by 1 level.`)
+  );
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(`**✦ Tree Level**\\nLevel ${state.tree_level}     •     **◈ Total Waterings**\\n${state.total_waterings}`),
+    new TextDisplayBuilder().setContent(`**▸ Growth Progress**\\n${progressBar}`),
+    new TextDisplayBuilder().setContent(`**✦ Top Caretaker**\\n${topWaterer ? `<@${topWaterer.user_id}> • **${topWaterer.watering_count}** waterings` : 'No waterings yet'}`)
+  );
+  container.addMediaGalleryComponents(
+    new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(currentStage.url).setDescription(`Christmas tree stage ${currentStage.stage}`)
     )
-    .setImage(currentStage.url)
-    .setFooter({ text: leveledUp ? `Stage ${currentStage.stage} • The tree grew a level!` : `Stage ${currentStage.stage}` })
-    .setTimestamp();
-  return embed;
-}
-
-async function buildTreePayload(state, userId, leveledUp = false) {
-  const topWaterer = await db.getChristmasTreeTopWaterer(config.guildId);
-  return { embeds: [buildEmbed(state, userId, topWaterer, leveledUp)], components: buildComponents(), allowedMentions: { parse: [] } };
+  );
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  container.addTextDisplayComponents(
+    new TextDisplayBuilder().setContent(leveledUp ? `-# Stage ${currentStage.stage} • The tree grew a level!` : `-# Stage ${currentStage.stage}`)
+  );
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(BUTTON_ID).setLabel('Water Tree').setEmoji('💧').setStyle(ButtonStyle.Success)
+  ));
+  return container;
 }
 
 async function waterForUser(guildId, userId) {
@@ -76,8 +86,8 @@ async function handleCommand(interaction) {
     const result = await waterForUser(interaction.guildId, interaction.user.id);
     if (!result.ok && result.reason === 'cooldown') return interaction.reply({ content: `⏳ You have already watered the tree recently. You can water it again in **${formatRemaining(result.remainingMs)}**.`, ephemeral: true });
     return interaction.reply({
-      embeds: [buildEmbed(result.state, interaction.user.id, result.topWaterer, result.leveledUp)],
-      components: buildComponents(),
+      components: [buildTreeContainer(result.state, interaction.user.id, result.topWaterer, result.leveledUp)],
+      flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
     });
   } catch (error) {
@@ -92,8 +102,8 @@ async function handleButton(interaction) {
     const result = await waterForUser(interaction.guildId, interaction.user.id);
     if (!result.ok && result.reason === 'cooldown') return interaction.reply({ content: `⏳ You can water the tree again in **${formatRemaining(result.remainingMs)}**.`, ephemeral: true });
     await interaction.update({
-      embeds: [buildEmbed(result.state, interaction.user.id, result.topWaterer, result.leveledUp)],
-      components: buildComponents(),
+      components: [buildTreeContainer(result.state, interaction.user.id, result.topWaterer, result.leveledUp)],
+      flags: MessageFlags.IsComponentsV2,
       allowedMentions: { parse: [] },
     });
     return interaction.followUp({ content: result.leveledUp ? '🌟 Your watering helped the tree grow a level!' : '💧 Your watering has been counted!', ephemeral: true });
