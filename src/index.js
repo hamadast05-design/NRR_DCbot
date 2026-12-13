@@ -30,6 +30,7 @@ const staffSurvey = require('./staff-survey');
 const nr3Broadcast = require('./nr3-broadcast');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
+const snowballSystem = require('./snowball');
 const { registerApplicationCommands } = require('./command-registration');
 
 validate();
@@ -232,6 +233,7 @@ client.on(Events.MessageCreate, async message => {
   try { await noamAI.handleMessage(message); } catch (error) { console.error('[NoamAI] Message handler failed:', error); }
   try { await boosterPerks.handleMessageCreate(message); } catch (error) { console.error('Booster perk reply command failed:', error); }
   try { await handlePrefixMute(message); } catch (error) { console.error('Prefix mute command failed:', error); }
+  try { await snowballSystem.handlePrefixMessage(message); } catch (error) { console.error('[Snowball] Prefix command failed:', error); }
   try { await require('./santa-gift').handlePrefixMessage(message); } catch (error) { console.error('Santa gift prefix command failed:', error); }
   try { await gamePanel.handleStopMessage(message); } catch (error) { console.error('Game Panel !stop command failed:', error); }
   try { await staffRanking.handlePrefixMessage(message); } catch (error) { console.error('Staff ranking prefix command failed:', error); }
