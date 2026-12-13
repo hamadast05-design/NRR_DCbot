@@ -34,8 +34,8 @@ async function handleCommand(interaction) {
   if (recipient.bot) return interaction.reply({ content: 'Christmas gifts are for server members, not bots. 🎄', ephemeral: true });
 
   const safePhrase = phrase
-    .replace(/@everyone/gi, '@\\u200beveryone')
-    .replace(/@here/gi, '@\\u200bhere');
+    .replace(/@everyone/gi, '@\u200beveryone')
+    .replace(/@here/gi, '@\u200bhere');
   const message = `<@${interaction.user.id}> has gifted <@${recipient.id}> "${safePhrase}" for Christmas! 🎁`;
 
   let giftRecord;
@@ -66,7 +66,7 @@ async function handleLeaderboardCommand(interaction) {
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
 
     if (!rows.length) {
-      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('🎅 **No gifts have been recorded yet.**\\nBe the first to spread some festive cheer!'));
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent('🎅 **No gifts have been recorded yet.**\nBe the first to spread some festive cheer!'));
     } else {
       const podium = [
         { medal: '🥇', label: 'FIRST PLACE', row: rows[0] },
@@ -77,7 +77,7 @@ async function handleLeaderboardCommand(interaction) {
       for (const entry of podium) {
         const count = Number(entry.row.gift_count);
         container.addTextDisplayComponents(
-          new TextDisplayBuilder().setContent(`## ${entry.medal} ${entry.label}\\n<@${entry.row.recipient_id}>\\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`)
+          new TextDisplayBuilder().setContent(`## ${entry.medal} ${entry.label}\n<@${entry.row.recipient_id}>\n**${count}** ${count === 1 ? 'gift' : 'gifts'} received`)
         );
       }
 
@@ -87,9 +87,9 @@ async function handleLeaderboardCommand(interaction) {
           const rank = String(index + 4).padStart(2, '0');
           const count = Number(row.gift_count);
           return `**#${rank}**  <@${row.recipient_id}>  ·  **${count}**`;
-        }).join('\\n');
+        }).join('\n');
         container.addTextDisplayComponents(
-          new TextDisplayBuilder().setContent(`### ✦ THE TOP 10\\n${remaining}`)
+          new TextDisplayBuilder().setContent(`### ✦ THE TOP 10\n${remaining}`)
         );
       }
 
