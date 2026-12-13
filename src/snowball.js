@@ -42,32 +42,24 @@ function getStreakMessage(guildId, userId, now = Date.now()) {
   return null;
 }
 
-function buildComponents(attackerId, targetId) {
-  const container = new ContainerBuilder()
-    .setAccentColor(COLOR)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${getStreakMessageForDisplay(attackerId, targetId)}**`))
-    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
-    .addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`snowball:throw:${attackerId}:${targetId}`)
-        .setLabel('Throw Back ❄️')
-        .setStyle(ButtonStyle.Secondary)
-    ));
+function buildComponents(attackerId, targetId, description) {
+  const container = new ContainerBuilder().setAccentColor(COLOR);
+  container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`**${description}**`));
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  container.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`snowball:throw:${attackerId}:${targetId}`)
+      .setLabel('Throw Back ❄️')
+      .setStyle(ButtonStyle.Secondary)
+  ));
   return container;
 }
-
-function getStreakMessageForDisplay(attackerId, targetId) {
-  return STREAKS_DISPLAY || '';
-}
-
-let STREAKS_DISPLAY = '';
 
 function buildPayload(attackerId, targetId, guildId) {
   const streak = getStreakMessage(guildId, attackerId);
   const description = streak || PHRASES[Math.floor(Math.random() * PHRASES.length)](attackerId, targetId);
-  STREAKS_DISPLAY = description;
   return {
-    components: [buildComponents(attackerId, targetId)],
+    components: [buildComponents(attackerId, targetId, description)],
     flags: MessageFlags.IsComponentsV2,
     allowedMentions: { parse: [] },
   };
