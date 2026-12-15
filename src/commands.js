@@ -32,6 +32,7 @@ const staffQuests = require('./staff-quests');
 const staffSurvey = require('./staff-survey');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
+const inviteLogger = require('./invite-logger');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -49,6 +50,7 @@ const staffRankingCommand = new SlashCommandBuilder()
     .addChoices({ name: 'Messages', value: 'messages' }, { name: 'Punishments', value: 'punishments' }));
 
 const commands = [
+  ...inviteLogger.commands,
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('Send a message to a selected channel.')
@@ -552,6 +554,7 @@ async function handleInteraction(interaction) {
   if (interaction.isModalSubmit() && interaction.customId.startsWith('event_submit:modal:')) return eventSystem.submit(interaction, interaction.customId.slice('event_submit:modal:'.length));
 
   if (interaction.isChatInputCommand()) {
+    if (['invite-info', 'invite-leaderboard', 'invite-analytics'].includes(interaction.commandName)) return inviteLogger.handleCommand(interaction);
     if (interaction.commandName === 'say') return handleSay(interaction);
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'water_tree') return christmasTreeSystem.handleCommand(interaction);
