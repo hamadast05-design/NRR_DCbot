@@ -46,10 +46,10 @@ async function findInvite(guild) {
   if(!before?.ready) { await refresh(guild); return {type:'unknown',reason:'cache_not_ready'}; }
   const [invites,vanity]=await Promise.all([guild.invites.fetch(),getVanity(guild)]);
   const after=snapshot(invites), increased=[];
-  for(const [code,item] of after) if(item.uses>(before.invites.get(code)?.uses||0)) increased.push({code,...item});
+  for(const [code,item] of after) if(item.uses>(before.invites.get(code)?.uses||0)) increased.push({code,...item,increase:item.uses-(before.invites.get(code)?.uses||0)});
   const vanityChanged=Boolean(vanity&&before.vanityUses!==null&&vanity.uses>before.vanityUses);
   caches.set(guild.id,{invites:after,vanityUses:vanity?.uses??before.vanityUses,ready:true});
-  if(increased.length===1&&!vanityChanged) {
+  if(increased.length===1&&increased[0].increase===1&&!vanityChanged) {
     const item=increased[0];
     return {type:'invite',inviterId:item.inviterId,code:item.code,url:'https://discord.gg/'+item.code,reason:item.inviterId?null:'invite_creator_unavailable'};
   }
@@ -57,7 +57,7 @@ async function findInvite(guild) {
     const code=vanity.code||guild.vanityURLCode||null;
     return {type:'vanity',code,url:code?'https://discord.gg/'+code:null};
   }
-  return {type:'unknown',reason:increased.length||vanityChanged?'multiple_invites_changed':'no_usage_change_detected'};
+  return {type:'unknown',reason:increased.length>1||vanityChanged?'multiple_invites_changed':increased.length===1?'multiple_uses_since_snapshot':'no_usage_change_detected'};
 }
 async function logJoin(member,source) {
   const row=(await db.query('INSERT INTO nrr_invite_joins(guild_id,member_id,inviter_id,invite_code,invite_url,attribution) VALUES($1,$2,$3,$4,$5,$6) RETURNING joined_at',
