@@ -118,3 +118,19 @@ Use one stable, unique `referenceId` per approved quest submission. Never create
 The Daily Community Staff Quests workflow uses this client for approved quest rewards. The integration is currently gated by `STAFF_QUESTS_ENABLED`; when the flag is false, quest awards and retry processing are paused while existing ledger records remain intact. The client is not connected to unrelated Event Submission features.
 
 Do not test against a real staff member without authorization: a successful request changes their live Crust balance. Use a Crust-provided test recipient or obtain approval for a controlled low-value test first.
+
+
+## NR:R Invite Logger
+
+- Tracks member joins, inviter attribution, join timestamps, and the invite code/link used.
+- Tracks departures against the latest active join record, so invite retention can be calculated without deleting history.
+- Posts Components V2 join logs in the existing invite log channel configured in src/config.js.
+- /invite-info user shows an inviter’s total, active, departed, retention, and most-used invite link.
+- /invite-leaderboard [period] ranks inviters for the last 7 days, last 30 days, or all time.
+- /invite-analytics shows a concise server-wide overview.
+- Posts a Components V2 weekly growth report in the same channel every Monday at 12:00 Asia/Riyadh.
+- Stores join history and weekly report delivery records in PostgreSQL. Invite records are retained after members leave.
+- Invite attribution requires the bot to have Manage Server permission so it can read invite usage. The bot also needs the existing Guild Members intent.
+- Discord does not disclose the website or external platform where an invite link was shared. No website/platform attribution is claimed.
+- If multiple invite usages change together, the system records the join as unattributed rather than guessing the inviter. Vanity URL joins are recorded separately when Discord exposes the usage change.
+- Joins that occurred while the bot was offline, or before the initial invite cache was available, cannot be reliably attributed retroactively.

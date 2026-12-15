@@ -31,6 +31,7 @@ const nr3Broadcast = require('./nr3-broadcast');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
 const snowballSystem = require('./snowball');
+const inviteLogger = require('./invite-logger');
 const { registerApplicationCommands } = require('./command-registration');
 
 validate();
@@ -124,6 +125,7 @@ client.once(Events.ClientReady, async readyClient => {
   try {
     await registerApplicationCommands();
     await db.migrate();
+    await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
     await crustStaffPoints.migrate();
@@ -135,6 +137,7 @@ client.once(Events.ClientReady, async readyClient => {
       console.log('[Staff Quests] Paused: quest scheduler and Crust Staff Points retry worker are disabled.');
     }
     await staffSurvey.migrate();
+    await inviteLogger.initialize(readyClient);
     await noamAI.migrate();
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
     await boosterPerks.migrate();
@@ -209,12 +212,14 @@ async function handleAutomationControlMessage(message) {
 }
 
 client.on(Events.GuildMemberAdd, async member => {
+  try { await inviteLogger.onMemberAdd(member); } catch (error) { console.error('[InviteLogger] Join handler failed:', error); }
   if (!member.user.bot || config.allowBotTargets) {
     await db.setMemberActive(member.guild.id, member.id, true).catch(error => console.error('Member add sync failed:', error));
   }
 });
 
 client.on(Events.GuildMemberRemove, async member => {
+  try { await inviteLogger.onMemberRemove(member); } catch (error) { console.error('[InviteLogger] Departure handler failed:', error); }
   await db.setMemberActive(member.guild.id, member.id, false).catch(error => console.error('Member remove sync failed:', error));
   await boosterPerks.onMemberRemove(member).catch(error => console.error('Booster perk member cleanup failed:', error));
 });
