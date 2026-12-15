@@ -24,6 +24,7 @@ const config = {
   token: process.env.DISCORD_TOKEN,
   clientId: process.env.DISCORD_CLIENT_ID,
   guildId: DISCORD_GUILD_ID,
+  inviteLogChannelId: '1128771690403467264',
   voiceHubTriggerChannelId: process.env.VOICEHUB_TRIGGER_CHANNEL_ID || '1571248658660200458',
   voiceHubControlChannelId: process.env.VOICEHUB_CONTROL_CHANNEL_ID || '1571249166687150330',
   staffGuildId: STAFF_GUILD_ID,
