@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/staff-ranking
+      - feature/invite-logger
   pull_request:
 
 jobs:
