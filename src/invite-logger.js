@@ -106,7 +106,7 @@ async function inviteLeaderboard(i) {
   const condition=p==='7d'?"AND joined_at>=NOW()-INTERVAL '7 days'":p==='30d'?"AND joined_at>=NOW()-INTERVAL '30 days'":'';
   const r=await db.query('SELECT inviter_id,COUNT(*)::int total,COUNT(*) FILTER(WHERE left_at IS NULL)::int active,COUNT(*) FILTER(WHERE left_at IS NOT NULL)::int departed FROM nrr_invite_joins WHERE guild_id=$1 AND inviter_id IS NOT NULL '+condition+' GROUP BY inviter_id ORDER BY COUNT(*) DESC LIMIT 15',[i.guildId]);
   const title=p==='7d'?'Last 7 Days':p==='30d'?'Last 30 Days':'All Time';
-  const lines=r.rows.length?r.rows.map((x,n)=>(['🥇','🥈','🥉'][n]||'**'+(n+1)+'.**')+' <@'+x.inviter_id+'> — **'+x.total+'** joins · '+x.active+' active · '+x.departed+' left):['_No attributed invitations recorded for this period._'];
+  const lines=r.rows.length?r.rows.map((x,n)=>(['🥇','🥈','🥉'][n]||'**'+(n+1)+'.**')+' <@'+x.inviter_id+'> — **'+x.total+'** joins · '+x.active+' active · '+x.departed+' left'):['_No attributed invitations recorded for this period._'];
   return i.reply(panel('## 🏆 NR:R Invite Leaderboard · '+title,lines));
 }
 async function inviteAnalytics(i) {
