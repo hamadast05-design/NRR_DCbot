@@ -10,7 +10,7 @@ const { hasAssistantHosterManagerRole } = require('./access');
 const PREFIX = 'creator:';
 const MONITOR_CHANNEL_ID = '1576364401873653840';
 const GREED_BOT_ID = '1149535834756874250';
-const DEFAULT_DESTINATION_CHANNEL_ID = '1515746793919479939';
+const DEFAULT_DESTINATION_CHANNEL_ID = '1576364401873653840';
 const DEFAULT_PING_ROLE_ID = '1333254974213455904';
 const processing = new Set();
 
@@ -44,7 +44,7 @@ async function migrate() {
   await db.query('CREATE TABLE IF NOT EXISTS creator_videos(guild_id TEXT NOT NULL,platform TEXT NOT NULL,video_id TEXT NOT NULL,creator_name TEXT NOT NULL,handle TEXT NOT NULL,title TEXT NOT NULL,url TEXT NOT NULL,thumbnail TEXT,published_at TIMESTAMPTZ,message_id TEXT,channel_id TEXT,detected_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(guild_id,platform,video_id))');
   await db.query("CREATE TABLE IF NOT EXISTS creator_publish_jobs(id UUID PRIMARY KEY,guild_id TEXT NOT NULL,platform TEXT NOT NULL,video_id TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('sending','sent','failed','uncertain')),message_id TEXT,channel_id TEXT,error TEXT,created_at TIMESTAMPTZ DEFAULT NOW(),updated_at TIMESTAMPTZ DEFAULT NOW())");
   await db.query("CREATE UNIQUE INDEX IF NOT EXISTS creator_publish_sending_uncertain_idx ON creator_publish_jobs(guild_id,platform,video_id) WHERE status IN ('sending','uncertain')");
-  await db.query('INSERT INTO creator_feed_settings(guild_id,destination_channel_id,ping_role_id) VALUES($1,$2,$3) ON CONFLICT(guild_id) DO NOTHING', [config.guildId || '', DEFAULT_DESTINATION_CHANNEL_ID, DEFAULT_PING_ROLE_ID]);
+  await db.query('INSERT INTO creator_feed_settings(guild_id,destination_channel_id,ping_role_id) VALUES($1,$2,$3) ON CONFLICT(guild_id) DO UPDATE SET destination_channel_id=EXCLUDED.destination_channel_id', [config.guildId || '', DEFAULT_DESTINATION_CHANNEL_ID, DEFAULT_PING_ROLE_ID]);
 }
 function extractLabel(content, label) {
   const match = String(content || '').match(new RegExp('(?:^|\\n)\\s*' + label + '\\s*:\\s*(https?://[^\\s<>]+|[^\\r\\n]+)', 'i'));
@@ -87,17 +87,36 @@ function matchesAccount(account, platform, profileUrl, postedName) {
 function parseGreedMessage(message) {
   const content = String(message.content || '');
   const embeds = Array.isArray(message.embeds) ? message.embeds : [];
-  const platformText = content.match(/(?:^|\n)\s*Platform\s*:\s*(TikTok|YouTube)/i)?.[1];
-  const url = extractVideoUrl(content) || embeds.map(e => e.url).find(v => typeof v === 'string' && /(?:tiktok\.com|youtube\.com|youtu\.be)/i.test(v)) || null;
+  // Greed may put metadata in Discord embed fields instead of message.content.
+  // Normalize both sources before parsing so either message format is supported.
+  const embedText = embeds.flatMap(embed => [
+    embed.title,
+    embed.description,
+    embed.url,
+    embed.author?.name,
+    embed.author?.url,
+    embed.footer?.text,
+    ...(Array.isArray(embed.fields) ? embed.fields.flatMap(field => [field.name, field.value]) : []),
+  ]).filter(value => typeof value === 'string' && value.trim()).join('\n');
+  const sourceText = [content, embedText].filter(Boolean).join('\n');
+  const platformText = sourceText.match(/(?:^|\n)\s*Platform\s*:\s*(TikTok|YouTube)/i)?.[1];
+  const url = extractVideoUrl(sourceText)
+    || embeds.map(e => e.url).find(v => typeof v === 'string' && /(?:tiktok\.com|youtube\.com|youtu\.be)/i.test(v))
+    || null;
   const platform = (platformText || (url && /tiktok\.com/i.test(url) ? 'TikTok' : 'YouTube')).toLowerCase();
   if (!url || !['tiktok', 'youtube'].includes(platform)) return null;
-  const postedName = content.match(/Posted!\s*([^\r\n]+)/i)?.[1]?.trim() || null;
-  const profileUrl = extractLabel(content, 'Creator Profile');
-  const thumbnail = extractLabel(content, 'Thumbnail')
-    || embeds.map(e => e.image?.url || e.thumbnail?.url).find(v => typeof v === 'string' && /^https:\/\//i.test(v)) || null;
-  const videoId = videoIdFrom(platform, url, content);
+  const postedName = sourceText.match(/Posted!\s*([^\r\n]+)/i)?.[1]?.trim()
+    || embeds.map(e => e.author?.name).find(Boolean)
+    || null;
+  const profileUrl = extractLabel(sourceText, 'Creator Profile')
+    || embeds.map(e => e.author?.url).find(v => typeof v === 'string' && /^https:\/\//i.test(v))
+    || null;
+  const thumbnail = extractLabel(sourceText, 'Thumbnail')
+    || embeds.map(e => e.image?.url || e.thumbnail?.url).find(v => typeof v === 'string' && /^https:\/\//i.test(v))
+    || null;
+  const videoId = videoIdFrom(platform, url, sourceText);
   if (!videoId) return null;
-  const lines = cleanTextLines(content);
+  const lines = cleanTextLines(sourceText);
   const title = lines[0] || embeds.find(e => e.title)?.title || postedName || 'New upload';
   return {
     platform, videoId: String(videoId), creatorName: postedName, profileUrl,
