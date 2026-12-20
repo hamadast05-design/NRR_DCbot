@@ -1,0 +1,103 @@
+# Muse Feedback Module
+
+An isolated module that lets Muse act as a feedback-focused second
+Community Manager for Nations Roleplay: Remastered: it collects community
+feedback from explicitly allowlisted channels, exposes it to Muse through a
+private bridge API, and brings Muse's digests/proposals back for human
+approve/reject. Collection runs on the shared core in
+`src/message-collection`, which Noam AI (PR #2) and the future game-advice
+feature (PR #3) are intended to reuse with their own config and tables.
+
+**Everything is off by default.** Merging and deploying this module changes
+nothing until the variables below are set in Railway.
+
+## How it works
+
+1. **Collector** (`collector.js`, over `src/message-collection`) — stores
+   messages only from channels in
+   `MUSE_FEEDBACK_CHANNEL_IDS` (threads under them included). Bots, webhooks,
+   DMs, private channels, empty messages, and sensitive-looking content
+   (emails, card-like numbers, tokens, passwords, phone numbers) are never
+   stored. Edits update the copy (or delete it if it becomes ineligible);
+   deletions remove it. Members can opt out at any time.
+2. **Bridge API** (`bridge.js`) — Node built-in `http`, Bearer-secret auth.
+   Muse reads collected feedback and submits digests/proposals. The bridge
+   never posts to Discord itself.
+3. **Approval flow** (`index.js`) — proposals are posted to
+   `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` with Approve/Reject buttons
+   (Manage Server only). Approving **only records the decision**; acting on
+   approved proposals is deliberately out of scope for this PR.
+
+Storage is the bot's existing Postgres, in this module's own tables only:
+`muse_feedback_messages`, `muse_feedback_optouts`, `muse_feedback_digests`,
+`muse_feedback_proposals`, `muse_feedback_runs`.
+
+## Activation checklist
+
+1. Publish a server-wide data-use notice (template below).
+2. Set Railway variables:
+   - `MUSE_FEEDBACK_ENABLED=true`
+   - `MUSE_FEEDBACK_NOTICE_ACKNOWLEDGED=true` (only after step 1)
+   - `MUSE_FEEDBACK_CHANNEL_IDS=<comma-separated feedback channel IDs>`
+   - `MUSE_FEEDBACK_COLLECTION_ENABLED=true`
+   - `MUSE_FEEDBACK_REVIEW_CHANNEL_ID=<staff review channel ID>`
+   - Optionally `MUSE_FEEDBACK_GUILD_ID=<NRR guild ID>`
+3. For the bridge (later, when Muse should connect):
+   - Generate a public domain for the Railway service.
+   - `MUSE_FEEDBACK_BRIDGE_ENABLED=true`
+   - `MUSE_FEEDBACK_BRIDGE_SECRET=<long random secret, 24+ characters>`
+     Set it in Railway and give it to Muse through a secure flow — never
+     commit it or paste it in chat/Discord.
+4. Optionally backfill recent history: `!muse-feedback-backfill 14`
+   (Manage Server; bounded by `MUSE_FEEDBACK_BACKFILL_MAX_DAYS`, default 30,
+   and `MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL`, default 1000).
+
+To stop everything instantly, set `MUSE_FEEDBACK_ENABLED=false` (or just
+`MUSE_FEEDBACK_COLLECTION_ENABLED=false` to stop collecting while keeping
+opt-out commands and the bridge available).
+
+## Commands
+
+- `!muse-feedback-optout` — opt out; deletes your stored messages.
+- `!muse-feedback-optin` — opt back in.
+- `!muse-feedback-status` — module/collection status and counts (Manage Server).
+- `!muse-feedback-backfill [days]` — bounded historical collection from
+  allowlisted channels (Manage Server).
+
+## Bridge API
+
+All routes except `GET /health` require `Authorization: Bearer <secret>`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | Liveness + enabled flags (no data) |
+| `GET /feedback/stats` | Counts: messages, authors, channels, opt-outs, pending proposals |
+| `GET /feedback/messages?since=&until=&channel_id=&limit=` | Collected messages, oldest first, max 500 |
+| `GET /feedback/digests?limit=` | Previous digests |
+| `POST /feedback/digests` | `{title, body, period_start?, period_end?}` |
+| `GET /feedback/proposals?status=&limit=` | Proposals, optionally filtered by status |
+| `POST /feedback/proposals` | `{kind?, title, body, rationale?}` — posts for review if a review channel is set |
+| `POST /feedback/runs` | `{run_type, status?, detail?}` — audit trail for Muse's runs |
+
+## Data-use notice template
+
+> **Feedback collection notice:** Messages posted in our designated feedback
+> channels may be collected and reviewed with AI assistance to summarise
+> community feedback and propose improvements/events for staff review.
+> Sensitive content is filtered, stored messages are deleted after 90 days,
+> and you can opt out at any time with `!muse-feedback-optout`, which also
+> deletes your stored messages. Nothing is posted or acted on without staff
+> approval.
+
+Adjust the retention period in the notice if `MUSE_FEEDBACK_RETENTION_DAYS`
+is changed from the default 90.
+
+## Testing
+
+```sh
+node scripts/muse-feedback-smoke-test.js
+```
+
+Covers config parsing, collector eligibility/sensitive filtering, opt-out
+behaviour with a fake store, and bridge auth/routes with a fake store.
+No Discord or database needed.

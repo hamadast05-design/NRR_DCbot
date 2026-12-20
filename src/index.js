@@ -24,6 +24,7 @@ const staffRanking = require('./staff-ranking');
 const boosterPerks = require('./booster-perks');
 const voiceHub = require('./voicehub');
 const noamAI = require('./noam-ai');
+const museFeedback = require('./muse-feedback');
 const crustStaffPoints = require('./crust');
 const staffQuests = require('./staff-quests');
 const staffSurvey = require('./staff-survey');
@@ -139,6 +140,7 @@ client.once(Events.ClientReady, async readyClient => {
     await staffSurvey.migrate();
     await inviteLogger.initialize(readyClient);
     await noamAI.migrate();
+    await museFeedback.initialize(readyClient);
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
     await boosterPerks.migrate();
     await staffAnalytics.migrate();
@@ -231,11 +233,17 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
 client.on(Events.MessageDelete, async message => {
   // Chat Revival is intentionally disabled; do not trigger message deletion/revival logic.
   try { await noamAI.handleMessageDelete(message); } catch (error) { console.error('[NoamAI] Message deletion cleanup failed:', error); }
+  try { await museFeedback.handleMessageDelete(message); } catch (error) { console.error('[MuseFeedback] Message deletion cleanup failed:', error); }
+});
+
+client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
+  try { await museFeedback.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[MuseFeedback] Message update handling failed:', error); }
 });
 
 client.on(Events.MessageCreate, async message => {
   try { await creatorProgram.handleMessage(message); } catch (error) { console.error('[CreatorFeed] Greed message handler failed:', error); }
   try { await noamAI.handleMessage(message); } catch (error) { console.error('[NoamAI] Message handler failed:', error); }
+  try { await museFeedback.handleMessage(message); } catch (error) { console.error('[MuseFeedback] Message handler failed:', error); }
   try { await boosterPerks.handleMessageCreate(message); } catch (error) { console.error('Booster perk reply command failed:', error); }
   try { await handlePrefixMute(message); } catch (error) { console.error('Prefix mute command failed:', error); }
   try { await snowballSystem.handlePrefixMessage(message); } catch (error) { console.error('[Snowball] Prefix command failed:', error); }
@@ -305,6 +313,7 @@ client.on(Events.MessageReactionAdd, async (reaction, user) => {
 
 client.on(Events.InteractionCreate, async interaction => {
   try {
+    if (await museFeedback.handleInteraction(interaction)) return;
     if (await voiceHub.handleInteraction(interaction)) return;
     if (interaction.isButton() && interaction.customId.startsWith('santa_gift:')) return await require('./santa-gift').handleButton(interaction);
     if (interaction.isButton() && interaction.customId.startsWith('mysterygen:')) return await mysteryGenSystem.onButton(interaction);

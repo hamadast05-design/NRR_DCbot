@@ -1,0 +1,74 @@
+'use strict';
+
+// Configuration for the Muse feedback module.
+//
+// Everything is OFF by default. Collection additionally requires an explicit
+// channel allowlist and acknowledgement that a data-use notice was published,
+// so merging/deploying this module changes nothing until Alfadil opts in
+// through Railway variables.
+
+function parseBool(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(String(value).trim().toLowerCase());
+}
+
+function parseIntInRange(value, fallback, min, max) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function parseIdList(value) {
+  if (!value) return [];
+  const ids = String(value)
+    .split(/[,\s]+/)
+    .map((part) => part.trim())
+    .filter((part) => /^\d{17,20}$/.test(part));
+  return [...new Set(ids)];
+}
+
+function parseId(value) {
+  const trimmed = String(value || '').trim();
+  return /^\d{17,20}$/.test(trimmed) ? trimmed : null;
+}
+
+function loadConfig(env = process.env) {
+  return {
+    // Master switch for the whole module (commands, collector, bridge).
+    enabled: parseBool(env.MUSE_FEEDBACK_ENABLED, false),
+    // Live collection switch. Requires noticeAcknowledged + allowlisted channels.
+    collectionEnabled: parseBool(env.MUSE_FEEDBACK_COLLECTION_ENABLED, false),
+    noticeAcknowledged: parseBool(env.MUSE_FEEDBACK_NOTICE_ACKNOWLEDGED, false),
+    // Only these channels (or threads under them) are ever collected.
+    channelIds: parseIdList(env.MUSE_FEEDBACK_CHANNEL_IDS),
+    // Optional: restrict collection/commands to one guild.
+    guildId: parseId(env.MUSE_FEEDBACK_GUILD_ID),
+    // Where proposals are posted for approve/reject. Empty = proposals are
+    // stored only and can be listed through the bridge API.
+    reviewChannelId: parseId(env.MUSE_FEEDBACK_REVIEW_CHANNEL_ID),
+    retentionDays: parseIntInRange(env.MUSE_FEEDBACK_RETENTION_DAYS, 90, 1, 365),
+    backfillMaxDays: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_DAYS, 30, 1, 90),
+    backfillMaxPerChannel: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL, 1000, 1, 5000),
+    bridgeEnabled: parseBool(env.MUSE_FEEDBACK_BRIDGE_ENABLED, false),
+    bridgeSecret: String(env.MUSE_FEEDBACK_BRIDGE_SECRET || ''),
+    bridgePort: parseIntInRange(env.MUSE_FEEDBACK_BRIDGE_PORT || env.PORT, 3000, 1, 65535),
+  };
+}
+
+const config = loadConfig();
+
+function collectionReady(cfg = config) {
+  return Boolean(
+    cfg.enabled && cfg.collectionEnabled && cfg.noticeAcknowledged && cfg.channelIds.length > 0,
+  );
+}
+
+module.exports = {
+  config,
+  loadConfig,
+  collectionReady,
+  parseBool,
+  parseIntInRange,
+  parseIdList,
+  parseId,
+};
