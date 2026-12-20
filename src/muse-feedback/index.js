@@ -11,6 +11,8 @@
 const { config, collectionReady } = require('./config');
 const collector = require('./collector');
 const { startBridge } = require('./bridge');
+const channelSelection = require('./channel-selection');
+const { createChannelPicker, command: channelPickerCommand } = require('./channel-picker');
 
 let client = null;
 let bridgeServer = null;
@@ -19,6 +21,12 @@ let pruneTimer = null;
 function store() {
   return require('./database');
 }
+
+const channelPicker = createChannelPicker({
+  cfg: config,
+  getStore: store,
+  isCollectionOn: () => collectionReady(),
+});
 
 function isManager(message) {
   try {
@@ -79,6 +87,10 @@ async function initialize(discordClient) {
   }
   try {
     await store().migrate();
+    // A selection saved via /muse-feedback-channels overrides the
+    // MUSE_FEEDBACK_CHANNEL_IDS env fallback (including a saved empty list).
+    const loaded = await channelSelection.loadChannelSelection({ store: store(), cfg: config });
+    console.log(`[MuseFeedback] Channel selection from ${loaded.source}: ${loaded.channelIds.length} channel(s).`);
     const pruned = await store().pruneExpired(config.retentionDays);
     if (pruned) console.log(`[MuseFeedback] Pruned ${pruned} expired message(s).`);
     pruneTimer = setInterval(() => {
@@ -172,6 +184,21 @@ async function handleMessageDelete(message) {
 }
 
 async function handleInteraction(interaction) {
+  // Channel picker slash command + its Components V2 menu.
+  const isPickerCommand = interaction.isChatInputCommand?.()
+    && interaction.commandName === channelPickerCommand.name;
+  const isPickerComponent = String(interaction.customId || '').startsWith('muse_feedback:picker:');
+  if (isPickerCommand || isPickerComponent) {
+    if (!config.enabled) {
+      await interaction.reply({
+        content: 'ℹ️ Muse feedback is disabled (MUSE_FEEDBACK_ENABLED is not true).',
+        ephemeral: true,
+      }).catch(() => {});
+      return true;
+    }
+    return channelPicker.handleInteraction(interaction);
+  }
+
   if (!config.enabled || !interaction.isButton?.()) return false;
   const match = String(interaction.customId || '').match(/^muse_feedback:(approve|reject):(\d+)$/);
   if (!match) return false;
@@ -198,6 +225,7 @@ async function handleInteraction(interaction) {
 }
 
 module.exports = {
+  commands: [channelPickerCommand],
   initialize,
   handleMessage,
   handleMessageUpdate,

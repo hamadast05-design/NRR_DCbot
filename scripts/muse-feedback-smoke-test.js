@@ -5,7 +5,9 @@
 // localhost port. Run: node scripts/muse-feedback-smoke-test.js
 
 const assert = require('assert');
-const { loadConfig, collectionReady } = require('../src/muse-feedback/config');
+const { loadConfig, collectionReady, DEFAULT_REVIEW_CHANNEL_ID } = require('../src/muse-feedback/config');
+const channelSelection = require('../src/muse-feedback/channel-selection');
+const { buildPickerContainer, command: pickerCommand } = require('../src/muse-feedback/channel-picker');
 const collector = require('../src/muse-feedback/collector');
 const { createBridgeServer, secretMatches } = require('../src/muse-feedback/bridge');
 
@@ -63,6 +65,13 @@ function fakeStore() {
 async function testConfig() {
   const off = loadConfig({});
   assert.strictEqual(off.enabled, false);
+  // Review channel defaults to the ID stored in the repo; env overrides.
+  assert.strictEqual(DEFAULT_REVIEW_CHANNEL_ID, '1584103524340338802');
+  assert.strictEqual(off.reviewChannelId, DEFAULT_REVIEW_CHANNEL_ID);
+  assert.strictEqual(
+    loadConfig({ MUSE_FEEDBACK_REVIEW_CHANNEL_ID: '999999999999999999' }).reviewChannelId,
+    '999999999999999999',
+  );
   assert.strictEqual(collectionReady(off), false);
   assert.deepStrictEqual(off.channelIds, []);
 
@@ -168,8 +177,117 @@ async function testBridge() {
   console.log('ok - bridge auth and routes');
 }
 
+async function testChannelSelection() {
+  const REVIEW = DEFAULT_REVIEW_CHANNEL_ID;
+  const GUILD = '444444444444444444';
+  const descriptor = (overrides = {}) => ({
+    id: '111111111111111111', name: 'general', type: 0, guildId: GUILD, publicReadable: true, ...overrides,
+  });
+  const channels = [
+    descriptor(),
+    descriptor({ id: '222222222222222222', name: 'announcements', type: 5 }),
+    descriptor({ id: '333333333333333333', name: 'suggestions', type: 15 }),
+    descriptor({ id: '444444444444444441', name: 'staff-only', publicReadable: false }),
+    descriptor({ id: '444444444444444442', name: 'mod-logs' }),
+    descriptor({ id: '444444444444444443', name: 'audit_log' }),
+    descriptor({ id: REVIEW, name: 'muse-review', publicReadable: false }),
+    descriptor({ id: '444444444444444444', name: 'voice', type: 2 }),
+    descriptor({ id: '444444444444444445', name: 'dm', type: 1, guildId: null }),
+    descriptor({ id: '444444444444444446', name: 'blog-updates' }),
+  ];
+  const { accepted, rejected } = channelSelection.validateSelection(
+    [...channels.map((c) => c.id), '999999999999999999'],
+    channels,
+    { reviewChannelId: REVIEW, guildId: GUILD },
+  );
+  assert.deepStrictEqual(accepted, [
+    '111111111111111111', '222222222222222222', '333333333333333333', '444444444444444446',
+  ]);
+  const reasons = Object.fromEntries(rejected.map((r) => [r.id, r.reason]));
+  assert.strictEqual(reasons['444444444444444441'], 'private');
+  assert.strictEqual(reasons['444444444444444442'], 'logs-channel');
+  assert.strictEqual(reasons['444444444444444443'], 'logs-channel');
+  assert.strictEqual(reasons[REVIEW], 'review-channel');
+  assert.strictEqual(reasons['444444444444444444'], 'unsupported-type');
+  assert.strictEqual(reasons['444444444444444445'], 'dm');
+  assert.strictEqual(reasons['999999999999999999'], 'not-found');
+  assert.strictEqual(channelSelection.looksLikeLogsChannel('catalogue'), false);
+
+  // Chunking: >25 channels split into 25-option menus, 3 menus per page.
+  const many = Array.from({ length: 80 }, (_, i) => descriptor({
+    id: String(100000000000000000n + BigInt(i)),
+    name: `channel-${i}`,
+    parentName: 'Community',
+  }));
+  const chunks = channelSelection.chunkChannels(many);
+  assert.deepStrictEqual(chunks.map((c) => c.length), [25, 25, 25, 5]);
+  assert.strictEqual(channelSelection.pageCount(80), 2);
+  assert.strictEqual(channelSelection.pageCount(75), 1);
+  assert.strictEqual(channelSelection.pageCount(0), 1);
+
+  // Picker container: page 1 has 3 select menus (25/25/25) + button row,
+  // with the current selection pre-ticked.
+  const cfg = readyConfig();
+  const session = {
+    id: 'abc123', userId: '1', guildId: GUILD, eligible: many,
+    pending: new Set([many[0].id, many[30].id]), page: 0, collectionOn: false,
+  };
+  const json = buildPickerContainer(session, cfg).toJSON();
+  const rows = json.components.filter((c) => c.type === 1);
+  assert.strictEqual(rows.length, 4); // 3 select menus + buttons
+  assert.deepStrictEqual(rows.slice(0, 3).map((r) => r.components[0].options.length), [25, 25, 25]);
+  assert.strictEqual(rows[0].components[0].options[0].default, true);
+  assert.strictEqual(rows[1].components[0].options[5].default, true);
+  assert.deepStrictEqual(
+    rows[3].components.map((b) => b.label),
+    ['◀ Prev', 'Next ▶', 'Select all public', 'Clear', 'Save'],
+  );
+  const page2 = buildPickerContainer({ ...session, page: 1 }, cfg).toJSON();
+  const page2Rows = page2.components.filter((c) => c.type === 1);
+  assert.strictEqual(page2Rows.length, 2); // 1 menu (5 options) + buttons
+  assert.strictEqual(page2Rows[0].components[0].options.length, 5);
+
+  // Slash command shape: guild-only, Manage Server default permission.
+  const commandJson = pickerCommand.toJSON();
+  assert.strictEqual(commandJson.name, 'muse-feedback-channels');
+  assert.deepStrictEqual(commandJson.contexts, [0]);
+  assert.strictEqual(commandJson.default_member_permissions, '32');
+
+  // Persistence with a fake store: saved selection overrides env fallback,
+  // including a stored empty list; no stored row keeps the env list.
+  const backing = { value: null };
+  const configStore = {
+    async getChannelSelection() { return backing.value; },
+    async saveChannelSelection(ids) { backing.value = [...ids]; },
+  };
+  const liveCfg = readyConfig();
+  let loaded = await channelSelection.loadChannelSelection({ store: configStore, cfg: liveCfg });
+  assert.strictEqual(loaded.source, 'env');
+  assert.deepStrictEqual(liveCfg.channelIds, [CHANNEL, THREAD_PARENT]);
+
+  await channelSelection.saveChannelSelection({
+    store: configStore, cfg: liveCfg, ids: ['222222222222222222'], updatedBy: '1',
+  });
+  assert.deepStrictEqual(backing.value, ['222222222222222222']);
+  assert.deepStrictEqual(liveCfg.channelIds, ['222222222222222222']); // applied live
+
+  const restartedCfg = readyConfig();
+  loaded = await channelSelection.loadChannelSelection({ store: configStore, cfg: restartedCfg });
+  assert.strictEqual(loaded.source, 'database');
+  assert.deepStrictEqual(restartedCfg.channelIds, ['222222222222222222']);
+
+  await channelSelection.saveChannelSelection({ store: configStore, cfg: liveCfg, ids: [] });
+  const clearedCfg = readyConfig();
+  loaded = await channelSelection.loadChannelSelection({ store: configStore, cfg: clearedCfg });
+  assert.strictEqual(loaded.source, 'database');
+  assert.deepStrictEqual(clearedCfg.channelIds, []); // stored empty beats env
+  assert.strictEqual(collectionReady({ ...clearedCfg, channelIds: clearedCfg.channelIds }), false);
+  console.log('ok - channel selection validation, chunking, picker menu, persistence');
+}
+
 (async () => {
   await testConfig();
+  await testChannelSelection();
   await testCollector();
   await testBridge();
   console.log('All muse-feedback smoke tests passed.');

@@ -73,7 +73,44 @@ async function migrate() {
       detail JSONB NOT NULL DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS muse_feedback_config (
+      key TEXT PRIMARY KEY,
+      value JSONB NOT NULL,
+      updated_by TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
   `);
+}
+
+const CHANNEL_SELECTION_KEY = 'channel_ids';
+
+async function getConfigValue(key) {
+  const result = await query('SELECT value FROM muse_feedback_config WHERE key = $1', [key]);
+  return result.rows[0] ? result.rows[0].value : null;
+}
+
+async function setConfigValue(key, value, updatedBy = null) {
+  await query(
+    `INSERT INTO muse_feedback_config (key, value, updated_by)
+     VALUES ($1, $2::jsonb, $3)
+     ON CONFLICT (key) DO UPDATE SET
+       value = EXCLUDED.value,
+       updated_by = EXCLUDED.updated_by,
+       updated_at = NOW()`,
+    [key, JSON.stringify(value), updatedBy],
+  );
+}
+
+// Returns null when no selection was ever saved (env fallback applies), or
+// the saved array of channel IDs (possibly empty after Clear + Save).
+async function getChannelSelection() {
+  const value = await getConfigValue(CHANNEL_SELECTION_KEY);
+  return Array.isArray(value) ? value : null;
+}
+
+async function saveChannelSelection(channelIds, updatedBy = null) {
+  await setConfigValue(CHANNEL_SELECTION_KEY, channelIds, updatedBy);
 }
 
 async function pruneExpired(retentionDays) {
@@ -258,4 +295,8 @@ module.exports = {
   setProposalReviewMessage,
   decideProposal,
   recordRun,
+  getConfigValue,
+  setConfigValue,
+  getChannelSelection,
+  saveChannelSelection,
 };

@@ -14,8 +14,9 @@ nothing until the variables below are set in Railway.
 ## How it works
 
 1. **Collector** (`collector.js`, over `src/message-collection`) — stores
-   messages only from channels in
-   `MUSE_FEEDBACK_CHANNEL_IDS` (threads under them included). Bots, webhooks,
+   messages only from the selected channels (threads under them included).
+   Channels are chosen with the `/muse-feedback-channels` picker and stored
+   in Postgres; `MUSE_FEEDBACK_CHANNEL_IDS` is only an env fallback. Bots, webhooks,
    DMs, private channels, empty messages, and sensitive-looking content
    (emails, card-like numbers, tokens, passwords, phone numbers) are never
    stored. Edits update the copy (or delete it if it becomes ineligible);
@@ -23,32 +24,43 @@ nothing until the variables below are set in Railway.
 2. **Bridge API** (`bridge.js`) — Node built-in `http`, Bearer-secret auth.
    Muse reads collected feedback and submits digests/proposals. The bridge
    never posts to Discord itself.
-3. **Approval flow** (`index.js`) — proposals are posted to
-   `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` with Approve/Reject buttons
+3. **Approval flow** (`index.js`) — proposals are posted to the private
+   feedback/review channel (default ID stored in `config.js`;
+   `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` overrides) with Approve/Reject buttons
    (Manage Server only). Approving **only records the decision**; acting on
    approved proposals is deliberately out of scope for this PR.
+4. **Channel picker** (`channel-picker.js`) — `/muse-feedback-channels`
+   (Manage Server only, ephemeral) opens a Components V2 menu listing every
+   public text/announcement/forum channel, 25 per select menu and 3 menus
+   per page with Prev/Next pagination. Private channels, logs-looking
+   channels and the review channel are never offered and are re-validated
+   server-side on Save. Saving persists to `muse_feedback_config` and
+   applies immediately; Clear + Save stores an empty selection.
 
 Storage is the bot's existing Postgres, in this module's own tables only:
 `muse_feedback_messages`, `muse_feedback_optouts`, `muse_feedback_digests`,
-`muse_feedback_proposals`, `muse_feedback_runs`.
+`muse_feedback_proposals`, `muse_feedback_runs`, `muse_feedback_config`.
 
 ## Activation checklist
 
 1. Publish a server-wide data-use notice (template below).
-2. Set Railway variables:
-   - `MUSE_FEEDBACK_ENABLED=true`
+2. Set `MUSE_FEEDBACK_ENABLED=true` in Railway, deploy, then run
+   `/muse-feedback-channels` in Discord and select the public channels to
+   analyse (stored in Postgres; no channel-ID variable needed). The review
+   channel already defaults to the ID in `config.js`.
+3. Set the remaining Railway variables:
    - `MUSE_FEEDBACK_NOTICE_ACKNOWLEDGED=true` (only after step 1)
-   - `MUSE_FEEDBACK_CHANNEL_IDS=<comma-separated feedback channel IDs>`
    - `MUSE_FEEDBACK_COLLECTION_ENABLED=true`
-   - `MUSE_FEEDBACK_REVIEW_CHANNEL_ID=<staff review channel ID>`
-   - Optionally `MUSE_FEEDBACK_GUILD_ID=<NRR guild ID>`
-3. For the bridge (later, when Muse should connect):
+   - Optionally `MUSE_FEEDBACK_GUILD_ID=<NRR guild ID>`,
+     `MUSE_FEEDBACK_CHANNEL_IDS` (env fallback, overridden by the picker),
+     and `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` (override)
+4. For the bridge (later, when Muse should connect):
    - Generate a public domain for the Railway service.
    - `MUSE_FEEDBACK_BRIDGE_ENABLED=true`
    - `MUSE_FEEDBACK_BRIDGE_SECRET=<long random secret, 24+ characters>`
      Set it in Railway and give it to Muse through a secure flow — never
      commit it or paste it in chat/Discord.
-4. Optionally backfill recent history: `!muse-feedback-backfill 14`
+5. Optionally backfill recent history: `!muse-feedback-backfill 14`
    (Manage Server; bounded by `MUSE_FEEDBACK_BACKFILL_MAX_DAYS`, default 30,
    and `MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL`, default 1000).
 
@@ -58,6 +70,7 @@ opt-out commands and the bridge available).
 
 ## Commands
 
+- `/muse-feedback-channels` — Components V2 channel picker (Manage Server).
 - `!muse-feedback-optout` — opt out; deletes your stored messages.
 - `!muse-feedback-optin` — opt back in.
 - `!muse-feedback-status` — module/collection status and counts (Manage Server).
@@ -98,6 +111,9 @@ is changed from the default 90.
 node scripts/muse-feedback-smoke-test.js
 ```
 
-Covers config parsing, collector eligibility/sensitive filtering, opt-out
-behaviour with a fake store, and bridge auth/routes with a fake store.
-No Discord or database needed.
+Covers config parsing (including the default review channel), collector
+eligibility/sensitive filtering, opt-out behaviour with a fake store,
+bridge auth/routes with a fake store, and channel-picker selection
+validation, >25-channel menu chunking/pagination, and selection
+persistence load/save with a fake store. No live Discord or database
+needed (discord.js builders are exercised locally).

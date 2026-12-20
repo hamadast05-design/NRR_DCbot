@@ -32,6 +32,10 @@ function parseId(value) {
   return /^\d{17,20}$/.test(trimmed) ? trimmed : null;
 }
 
+// Private feedback/review channel chosen by Alfadil. Stored in the repo so
+// no Railway variable is needed; MUSE_FEEDBACK_REVIEW_CHANNEL_ID overrides.
+const DEFAULT_REVIEW_CHANNEL_ID = '1584103524340338802';
+
 function loadConfig(env = process.env) {
   return {
     // Master switch for the whole module (commands, collector, bridge).
@@ -39,13 +43,15 @@ function loadConfig(env = process.env) {
     // Live collection switch. Requires noticeAcknowledged + allowlisted channels.
     collectionEnabled: parseBool(env.MUSE_FEEDBACK_COLLECTION_ENABLED, false),
     noticeAcknowledged: parseBool(env.MUSE_FEEDBACK_NOTICE_ACKNOWLEDGED, false),
-    // Only these channels (or threads under them) are ever collected.
+    // Only these channels (or threads under them) are ever collected. This
+    // env list is only a fallback: a selection saved through the
+    // /muse-feedback-channels picker (Postgres) overrides it at startup.
     channelIds: parseIdList(env.MUSE_FEEDBACK_CHANNEL_IDS),
     // Optional: restrict collection/commands to one guild.
     guildId: parseId(env.MUSE_FEEDBACK_GUILD_ID),
-    // Where proposals are posted for approve/reject. Empty = proposals are
-    // stored only and can be listed through the bridge API.
-    reviewChannelId: parseId(env.MUSE_FEEDBACK_REVIEW_CHANNEL_ID),
+    // Where proposals are posted for approve/reject. Defaults to Alfadil's
+    // private feedback channel in the repo; the env variable overrides it.
+    reviewChannelId: parseId(env.MUSE_FEEDBACK_REVIEW_CHANNEL_ID) || DEFAULT_REVIEW_CHANNEL_ID,
     retentionDays: parseIntInRange(env.MUSE_FEEDBACK_RETENTION_DAYS, 90, 1, 365),
     backfillMaxDays: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_DAYS, 30, 1, 90),
     backfillMaxPerChannel: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL, 1000, 1, 5000),
@@ -64,6 +70,7 @@ function collectionReady(cfg = config) {
 }
 
 module.exports = {
+  DEFAULT_REVIEW_CHANNEL_ID,
   config,
   loadConfig,
   collectionReady,
