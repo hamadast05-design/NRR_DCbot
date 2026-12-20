@@ -89,15 +89,10 @@ async function migrate() {
   `);
 }
 
-function hasSensitivePattern(content) {
-  const text = String(content || '');
-  return [
-    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
-    /(?:\+?\d[\d\s().-]{7,}\d)/,
-    /\b(?:password|passwd|api[_ -]?key|secret token)\s*[:=]\s*\S+/i,
-    /\b(?:\d[ -]*?){13,19}\b/,
-  ].some(pattern => pattern.test(text));
-}
+// Sensitive-content filtering is owned by the shared message-collection
+// core (PR #1) so every feature filters identically. storeMessages() keeps
+// re-checking here as defense in depth, on top of the collector's check.
+const { hasSensitivePattern } = require('../message-collection');
 
 async function storeMessages(messages) {
   const safe = messages.filter(m => m?.messageId && m.guildId && m.channelId && m.userId &&

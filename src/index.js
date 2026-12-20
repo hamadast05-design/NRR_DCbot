@@ -238,6 +238,7 @@ client.on(Events.MessageDelete, async message => {
 
 client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
   try { await museFeedback.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[MuseFeedback] Message update handling failed:', error); }
+  try { await noamAI.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[NoamAI] Message update handling failed:', error); }
 });
 
 client.on(Events.MessageCreate, async message => {

@@ -47,7 +47,7 @@ function isEligibleMessage(message, { channelIds = [], guildId = null } = {}) {
   if (message.author.bot || message.webhookId) return false;
   if (guildId && message.guildId !== guildId) return false;
   if (!channelAllowlisted(message, channelIds)) return false;
-  const content = String(message.content || '').trim();
+  const content = String(message.cleanContent || message.content || '').trim();
   if (!content) return false;
   if (hasSensitivePattern(content)) return false;
   return true;
@@ -60,8 +60,10 @@ function serializeMessage(message, { maxContentLength = 4000 } = {}) {
     channelId: message.channelId || message.channel?.id,
     parentChannelId: message.channel?.parentId || null,
     authorId: message.author.id,
-    authorUsername: message.author.username || null,
-    content: String(message.content || '').trim().slice(0, maxContentLength),
+    authorUsername: message.member?.displayName || message.author.globalName || message.author.username || null,
+    // cleanContent resolves mentions to readable names (Noam parity);
+    // fall back to raw content for partial/test messages.
+    content: String(message.cleanContent || message.content || '').trim().slice(0, maxContentLength),
     replyToMessageId: message.reference?.messageId || null,
     attachmentsCount: message.attachments?.size ?? message.attachments?.length ?? 0,
     createdAt: message.createdAt || new Date(message.createdTimestamp || Date.now()),
