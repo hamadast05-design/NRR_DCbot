@@ -36,12 +36,7 @@ async function handleCommand(interaction) {
   const safePhrase = phrase
     .replace(/@everyone/gi, '@\u200beveryone')
     .replace(/@here/gi, '@\u200bhere');
-  const message = [
-    '🎁 **A Christmas Gift!**',
-    '',
-    `<@${interaction.user.id}> gifted <@${recipient.id}>:`,
-    `> **${safePhrase}**`,
-  ].join('\n');
+  const message = `<@${interaction.user.id}> has gifted <@${recipient.id}> "${safePhrase}" for Christmas! 🎁`;
 
   let giftRecord;
   try {
