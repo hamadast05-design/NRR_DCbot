@@ -8,7 +8,7 @@ const assert = require('assert');
 const { loadConfig, collectionReady, DEFAULT_REVIEW_CHANNEL_ID, DEFAULT_OWNER_USER_ID } = require('../src/muse-feedback/config');
 const chat = require('../src/muse-feedback/chat');
 const channelSelection = require('../src/muse-feedback/channel-selection');
-const { buildPickerContainer, command: pickerCommand } = require('../src/muse-feedback/channel-picker');
+const { buildPickerContainer, describeGuildChannels, eligibleChannels, command: pickerCommand } = require('../src/muse-feedback/channel-picker');
 const collector = require('../src/muse-feedback/collector');
 const { createBridgeServer, secretMatches } = require('../src/muse-feedback/bridge');
 
@@ -322,13 +322,16 @@ async function testChannelSelection() {
   const REVIEW = DEFAULT_REVIEW_CHANNEL_ID;
   const GUILD = '444444444444444444';
   const descriptor = (overrides = {}) => ({
-    id: '111111111111111111', name: 'general', type: 0, guildId: GUILD, publicReadable: true, ...overrides,
+    id: '111111111111111111', name: 'general', type: 0, guildId: GUILD,
+    publicReadable: true, verifiedReadable: false, communityReadable: true,
+    visibility: 'public', ...overrides,
   });
   const channels = [
     descriptor(),
     descriptor({ id: '222222222222222222', name: 'announcements', type: 5 }),
     descriptor({ id: '333333333333333333', name: 'suggestions', type: 15 }),
-    descriptor({ id: '444444444444444441', name: 'staff-only', publicReadable: false }),
+    descriptor({ id: '444444444444444441', name: 'staff-only', publicReadable: false, verifiedReadable: false, communityReadable: false, visibility: null }),
+    descriptor({ id: '444444444444444447', name: 'verified-chat', publicReadable: false, verifiedReadable: true, communityReadable: true, visibility: 'verified' }),
     descriptor({ id: '444444444444444442', name: 'mod-logs' }),
     descriptor({ id: '444444444444444443', name: 'audit_log' }),
     descriptor({ id: REVIEW, name: 'muse-review', publicReadable: false }),
@@ -342,7 +345,9 @@ async function testChannelSelection() {
     { reviewChannelId: REVIEW, guildId: GUILD },
   );
   assert.deepStrictEqual(accepted, [
-    '111111111111111111', '222222222222222222', '333333333333333333', '444444444444444446',
+    '111111111111111111', '222222222222222222', '333333333333333333',
+    '444444444444444447', // verified-only is community-readable
+    '444444444444444446',
   ]);
   const reasons = Object.fromEntries(rejected.map((r) => [r.id, r.reason]));
   assert.strictEqual(reasons['444444444444444441'], 'private');
@@ -353,6 +358,78 @@ async function testChannelSelection() {
   assert.strictEqual(reasons['444444444444444445'], 'dm');
   assert.strictEqual(reasons['999999999999999999'], 'not-found');
   assert.strictEqual(channelSelection.looksLikeLogsChannel('catalogue'), false);
+
+
+  const cfg = readyConfig();
+  assert.strictEqual(cfg.verifiedRoleId, '1422995711359848602'); // repo-config default ID
+  assert.strictEqual(loadConfig({ MUSE_FEEDBACK_VERIFIED_ROLE_ID: '900000000000000002' }).verifiedRoleId, '900000000000000002');
+
+  // Verified-role resolution is by ID only: the real role name is not
+  // exactly "Verified", a name-only match is never used, and a missing ID
+  // falls back with a warning.
+  const roles = [
+    { id: '900000000000000001', name: '@everyone' },
+    { id: '1422995711359848602', name: '✔ Verified Member' },
+    { id: '900000000000000003', name: 'Verified' },
+    { id: '900000000000000004', name: 'Staff' },
+  ];
+  let resolved = channelSelection.resolveVerifiedRole(roles, cfg);
+  assert.strictEqual(resolved.role.id, '1422995711359848602');
+  assert.strictEqual(resolved.warning, null);
+  resolved = channelSelection.resolveVerifiedRole(roles, { verifiedRoleId: '900000000000000004' });
+  assert.strictEqual(resolved.role.name, 'Staff'); // explicit ID override wins
+  resolved = channelSelection.resolveVerifiedRole(
+    roles.filter((r) => r.id !== '1422995711359848602'), cfg,
+  );
+  assert.strictEqual(resolved.role, null); // exact-name role is NOT substituted
+  assert.match(resolved.warning, /Verified role ID 1422995711359848602 was not found/);
+
+  // Fake guild: descriptors mark public vs verified-only, staff-only is
+  // excluded, and a missing Verified role falls back to @everyone-only.
+  const everyoneRole = { id: GUILD, name: '@everyone' };
+  const verifiedRole = { id: cfg.verifiedRoleId, name: '✔ Verified Member' };
+  const staffRole = { id: '900000000000000003', name: 'Staff' };
+  const fakeChannel = (id, name, viewers) => ({
+    id, name, type: 0, rawPosition: Number(id.slice(-2)), parent: { name: 'Community' },
+    permissionsFor: (role) => ({ has: () => viewers.includes(role.id) }),
+  });
+  const fakeGuild = (roleList) => ({
+    id: GUILD,
+    roles: { everyone: everyoneRole, cache: new Map(roleList.map((r) => [r.id, r])) },
+    channels: { cache: new Map([
+      ['111111111111111111', fakeChannel('111111111111111111', 'rules', [GUILD])],
+      ['222222222222222222', fakeChannel('222222222222222222', 'general-chat', [verifiedRole.id])],
+      ['333333333333333333', fakeChannel('333333333333333333', 'staff-room', [staffRole.id])],
+      ['444444444444444448', fakeChannel('444444444444444448', 'mod-logs', [verifiedRole.id])],
+    ]) },
+  });
+  const described = describeGuildChannels(fakeGuild([everyoneRole, verifiedRole, staffRole]), cfg);
+  assert.strictEqual(described.warning, null);
+  const visibility = Object.fromEntries(described.channels.map((c) => [c.name, c.visibility]));
+  assert.deepStrictEqual(visibility, {
+    rules: 'public', 'general-chat': 'verified', 'staff-room': null, 'mod-logs': 'verified',
+  });
+  let picker = eligibleChannels(fakeGuild([everyoneRole, verifiedRole, staffRole]), cfg);
+  assert.deepStrictEqual(picker.eligible.map((c) => c.name), ['rules', 'general-chat']);
+  picker = eligibleChannels(fakeGuild([everyoneRole, staffRole]), cfg);
+  assert.deepStrictEqual(picker.eligible.map((c) => c.name), ['rules']); // fallback
+  assert.match(picker.warning, /Verified role ID 1422995711359848602 was not found/);
+
+  // Container labels distinguish public vs verified-only and surface the
+  // fallback warning.
+  const labelled = buildPickerContainer({
+    id: 'def456', userId: '1', guildId: GUILD, page: 0, collectionOn: true,
+    eligible: [
+      descriptor({ name: 'rules', parentName: 'Official' }),
+      descriptor({ id: '222222222222222222', name: 'general-chat', parentName: 'Community', publicReadable: false, verifiedReadable: true, visibility: 'verified' }),
+    ],
+    pending: new Set(), warning: 'Verified role ID 1422995711359848602 was not found in this server; showing @everyone-readable channels only.',
+  }, cfg).toJSON();
+  const labelledText = JSON.stringify(labelled);
+  assert.match(labelledText, /Official · Public/);
+  assert.match(labelledText, /Community · Verified only/);
+  assert.match(labelledText, /1 public, 1 verified-only/);
+  assert.match(labelledText, /⚠️ Verified role ID/);
 
   // Chunking: >25 channels split into 25-option menus, 3 menus per page.
   const many = Array.from({ length: 80 }, (_, i) => descriptor({
@@ -368,7 +445,6 @@ async function testChannelSelection() {
 
   // Picker container: page 1 has 3 select menus (25/25/25) + button row,
   // with the current selection pre-ticked.
-  const cfg = readyConfig();
   const session = {
     id: 'abc123', userId: '1', guildId: GUILD, eligible: many,
     pending: new Set([many[0].id, many[30].id]), page: 0, collectionOn: false,
@@ -381,7 +457,7 @@ async function testChannelSelection() {
   assert.strictEqual(rows[1].components[0].options[5].default, true);
   assert.deepStrictEqual(
     rows[3].components.map((b) => b.label),
-    ['◀ Prev', 'Next ▶', 'Select all public', 'Clear', 'Save'],
+    ['◀ Prev', 'Next ▶', 'Select all community', 'Clear', 'Save'],
   );
   const page2 = buildPickerContainer({ ...session, page: 1 }, cfg).toJSON();
   const page2Rows = page2.components.filter((c) => c.type === 1);
