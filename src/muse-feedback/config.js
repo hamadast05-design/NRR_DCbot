@@ -34,7 +34,7 @@ function parseId(value) {
 
 // Private feedback/review channel chosen by Alfadil. Stored in the repo so
 // no Railway variable is needed; MUSE_FEEDBACK_REVIEW_CHANNEL_ID overrides.
-const DEFAULT_REVIEW_CHANNEL_ID = '1584103524340338802';
+const DEFAULT_REVIEW_CHANNEL_ID = '1584148005286715463';
 
 // Alfadil's Discord user ID: the only person who can talk to Muse through
 // the private-channel relay, and who gets pinged on every proposal. Stored
