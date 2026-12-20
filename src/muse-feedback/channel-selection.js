@@ -51,37 +51,21 @@ function looksLikeLogsChannel(name) {
     .some((token) => token === 'log' || token === 'logs');
 }
 
-// Resolve the Verified role from plain role descriptors [{ id, name }].
-// An explicit role ID (cfg.verifiedRoleId) wins; otherwise match
-// cfg.verifiedRoleName exactly, case-insensitive. Zero or multiple name
-// matches never guess: role is null and warning explains the fallback to
+// Resolve the Verified role from plain role descriptors [{ id, name }]
+// by ID only (cfg.verifiedRoleId, repo-config default). The role name is
+// not exactly "Verified", so name matching is never used. If the ID is
+// not in this guild, role is null and warning explains the fallback to
 // @everyone-only eligibility.
 function resolveVerifiedRole(roles, cfg = {}) {
   const list = roles || [];
-  if (cfg.verifiedRoleId) {
-    const role = list.find((r) => r.id === cfg.verifiedRoleId) || null;
-    return {
-      role,
-      warning: role ? null
-        : `Verified role ID ${cfg.verifiedRoleId} was not found in this server; `
-          + 'showing @everyone-readable channels only.',
-    };
-  }
-  const wanted = String(cfg.verifiedRoleName || 'Verified').trim().toLowerCase();
-  const matches = list.filter((r) => String(r.name || '').trim().toLowerCase() === wanted);
-  if (matches.length === 1) return { role: matches[0], warning: null };
-  if (matches.length === 0) {
-    return {
-      role: null,
-      warning: `No role named "${cfg.verifiedRoleName || 'Verified'}" was found; `
-        + 'showing @everyone-readable channels only.',
-    };
-  }
+  const role = cfg.verifiedRoleId
+    ? list.find((r) => r.id === cfg.verifiedRoleId) || null
+    : null;
   return {
-    role: null,
-    warning: `${matches.length} roles are named "${cfg.verifiedRoleName || 'Verified'}"; `
-      + 'refusing to guess which is the Verified role, so only '
-      + '@everyone-readable channels are shown. Set MUSE_FEEDBACK_VERIFIED_ROLE_ID to disambiguate.',
+    role,
+    warning: role ? null
+      : `Verified role ID ${cfg.verifiedRoleId || '(unset)'} was not found in this server; `
+        + 'showing @everyone-readable channels only.',
   };
 }
 

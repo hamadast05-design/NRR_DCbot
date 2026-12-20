@@ -41,12 +41,11 @@ nothing until the variables below are set in Railway.
    means @everyone ("Public") **or the Verified role** ("Verified only")
    can view the channel — most NR:R community channels grant View to
    Verified instead of @everyone, so @everyone-only eligibility would
-   only offer the official channels. The Verified role is resolved by
-   exact name (`DEFAULT_VERIFIED_ROLE_NAME = 'Verified'` in `config.js`,
-   case-insensitive; `MUSE_FEEDBACK_VERIFIED_ROLE_ID` /
-   `MUSE_FEEDBACK_VERIFIED_ROLE_NAME` override, ID wins). If the role is
-   missing or the name is duplicated, the picker warns and falls back to
-   @everyone-readable channels only rather than guessing. Channels
+   only offer the official channels. The Verified role is resolved by ID
+   only (`DEFAULT_VERIFIED_ROLE_ID` in `config.js`, since its name is not
+   exactly "Verified"; `MUSE_FEEDBACK_VERIFIED_ROLE_ID` overrides). If
+   that role ID is not found in the guild, the picker warns and falls
+   back to @everyone-readable channels only rather than guessing. Channels
    readable only by staff/other roles, logs-looking channels and the
    review channel are never offered and are re-validated server-side on
    Save. Saving persists to `muse_feedback_config` and applies
@@ -85,8 +84,8 @@ retention window).
    - Optionally `MUSE_FEEDBACK_GUILD_ID=<NRR guild ID>`,
      `MUSE_FEEDBACK_CHANNEL_IDS` (env fallback, overridden by the picker),
      `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` (override), and
-     `MUSE_FEEDBACK_VERIFIED_ROLE_ID` / `MUSE_FEEDBACK_VERIFIED_ROLE_NAME`
-     (Verified-role overrides; neither is required)
+     `MUSE_FEEDBACK_VERIFIED_ROLE_ID` (Verified-role override; the
+     repo-stored default ID is used when unset)
 4. For the bridge (later, when Muse should connect):
    - Generate a public domain for the Railway service.
    - `MUSE_FEEDBACK_BRIDGE_ENABLED=true`

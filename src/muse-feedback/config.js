@@ -41,12 +41,12 @@ const DEFAULT_REVIEW_CHANNEL_ID = '1584103524340338802';
 // in the repo; MUSE_FEEDBACK_OWNER_USER_ID overrides.
 const DEFAULT_OWNER_USER_ID = '1427371780087222463';
 
-// Community channels in NR:R mostly grant View to a Verified role instead
-// of @everyone (unverified members only see official channels). The picker
-// treats @everyone-readable OR Verified-readable channels as
-// community-readable. Role resolved by this exact name (case-insensitive);
-// MUSE_FEEDBACK_VERIFIED_ROLE_ID / _NAME override without code changes.
-const DEFAULT_VERIFIED_ROLE_NAME = 'Verified';
+// Community channels in NR:R mostly grant View to the Verified role
+// instead of @everyone (unverified members only see official channels).
+// The picker treats @everyone-readable OR Verified-readable channels as
+// community-readable. The role's name is not exactly "Verified", so it is
+// resolved by this repo-stored ID; MUSE_FEEDBACK_VERIFIED_ROLE_ID overrides.
+const DEFAULT_VERIFIED_ROLE_ID = '1422995711359848602';
 
 function loadConfig(env = process.env) {
   return {
@@ -66,11 +66,9 @@ function loadConfig(env = process.env) {
     reviewChannelId: parseId(env.MUSE_FEEDBACK_REVIEW_CHANNEL_ID) || DEFAULT_REVIEW_CHANNEL_ID,
     // Owner for the private-channel conversation relay + proposal pings.
     ownerUserId: parseId(env.MUSE_FEEDBACK_OWNER_USER_ID) || DEFAULT_OWNER_USER_ID,
-    // Optional Verified-role overrides for picker eligibility. ID wins
-    // over name when set; neither is required (name defaults to Verified).
-    verifiedRoleId: parseId(env.MUSE_FEEDBACK_VERIFIED_ROLE_ID),
-    verifiedRoleName: String(env.MUSE_FEEDBACK_VERIFIED_ROLE_NAME || '').trim()
-      || DEFAULT_VERIFIED_ROLE_NAME,
+    // Verified role for picker eligibility, resolved by ID only. Defaults
+    // to the repo-stored ID; the env variable overrides it.
+    verifiedRoleId: parseId(env.MUSE_FEEDBACK_VERIFIED_ROLE_ID) || DEFAULT_VERIFIED_ROLE_ID,
     retentionDays: parseIntInRange(env.MUSE_FEEDBACK_RETENTION_DAYS, 90, 1, 365),
     backfillMaxDays: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_DAYS, 30, 1, 90),
     backfillMaxPerChannel: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL, 1000, 1, 5000),
@@ -91,7 +89,7 @@ function collectionReady(cfg = config) {
 module.exports = {
   DEFAULT_REVIEW_CHANNEL_ID,
   DEFAULT_OWNER_USER_ID,
-  DEFAULT_VERIFIED_ROLE_NAME,
+  DEFAULT_VERIFIED_ROLE_ID,
   config,
   loadConfig,
   collectionReady,

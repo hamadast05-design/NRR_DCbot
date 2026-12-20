@@ -361,43 +361,33 @@ async function testChannelSelection() {
 
 
   const cfg = readyConfig();
-  assert.strictEqual(cfg.verifiedRoleName, 'Verified'); // repo-config default
-  assert.strictEqual(cfg.verifiedRoleId, null);
+  assert.strictEqual(cfg.verifiedRoleId, '1422995711359848602'); // repo-config default ID
   assert.strictEqual(loadConfig({ MUSE_FEEDBACK_VERIFIED_ROLE_ID: '900000000000000002' }).verifiedRoleId, '900000000000000002');
-  assert.strictEqual(loadConfig({ MUSE_FEEDBACK_VERIFIED_ROLE_NAME: 'Member' }).verifiedRoleName, 'Member');
 
-  // Verified-role resolution: exact name (case-insensitive), ID override
-  // wins, missing/duplicate names fall back with a warning, never guess.
+  // Verified-role resolution is by ID only: the real role name is not
+  // exactly "Verified", a name-only match is never used, and a missing ID
+  // falls back with a warning.
   const roles = [
     { id: '900000000000000001', name: '@everyone' },
-    { id: '900000000000000002', name: 'verified' },
-    { id: '900000000000000003', name: 'Staff' },
+    { id: '1422995711359848602', name: '✔ Verified Member' },
+    { id: '900000000000000003', name: 'Verified' },
+    { id: '900000000000000004', name: 'Staff' },
   ];
-  let resolved = channelSelection.resolveVerifiedRole(roles, { verifiedRoleName: 'Verified' });
-  assert.strictEqual(resolved.role.id, '900000000000000002');
+  let resolved = channelSelection.resolveVerifiedRole(roles, cfg);
+  assert.strictEqual(resolved.role.id, '1422995711359848602');
   assert.strictEqual(resolved.warning, null);
+  resolved = channelSelection.resolveVerifiedRole(roles, { verifiedRoleId: '900000000000000004' });
+  assert.strictEqual(resolved.role.name, 'Staff'); // explicit ID override wins
   resolved = channelSelection.resolveVerifiedRole(
-    [...roles, { id: '900000000000000004', name: 'Verified' }],
-    { verifiedRoleName: 'Verified', verifiedRoleId: '900000000000000004' },
+    roles.filter((r) => r.id !== '1422995711359848602'), cfg,
   );
-  assert.strictEqual(resolved.role.id, '900000000000000004'); // ID beats duplicate names
-  resolved = channelSelection.resolveVerifiedRole(roles, { verifiedRoleName: 'Member' });
-  assert.strictEqual(resolved.role, null);
-  assert.match(resolved.warning, /No role named "Member"/);
-  resolved = channelSelection.resolveVerifiedRole(
-    [...roles, { id: '900000000000000004', name: 'VERIFIED' }],
-    { verifiedRoleName: 'Verified' },
-  );
-  assert.strictEqual(resolved.role, null);
-  assert.match(resolved.warning, /2 roles are named "Verified"/);
-  resolved = channelSelection.resolveVerifiedRole(roles, { verifiedRoleId: '900000000000000099' });
-  assert.strictEqual(resolved.role, null);
-  assert.match(resolved.warning, /was not found/);
+  assert.strictEqual(resolved.role, null); // exact-name role is NOT substituted
+  assert.match(resolved.warning, /Verified role ID 1422995711359848602 was not found/);
 
   // Fake guild: descriptors mark public vs verified-only, staff-only is
   // excluded, and a missing Verified role falls back to @everyone-only.
   const everyoneRole = { id: GUILD, name: '@everyone' };
-  const verifiedRole = { id: '900000000000000002', name: 'Verified' };
+  const verifiedRole = { id: cfg.verifiedRoleId, name: '✔ Verified Member' };
   const staffRole = { id: '900000000000000003', name: 'Staff' };
   const fakeChannel = (id, name, viewers) => ({
     id, name, type: 0, rawPosition: Number(id.slice(-2)), parent: { name: 'Community' },
@@ -423,7 +413,7 @@ async function testChannelSelection() {
   assert.deepStrictEqual(picker.eligible.map((c) => c.name), ['rules', 'general-chat']);
   picker = eligibleChannels(fakeGuild([everyoneRole, staffRole]), cfg);
   assert.deepStrictEqual(picker.eligible.map((c) => c.name), ['rules']); // fallback
-  assert.match(picker.warning, /No role named "Verified"/);
+  assert.match(picker.warning, /Verified role ID 1422995711359848602 was not found/);
 
   // Container labels distinguish public vs verified-only and surface the
   // fallback warning.
@@ -433,13 +423,13 @@ async function testChannelSelection() {
       descriptor({ name: 'rules', parentName: 'Official' }),
       descriptor({ id: '222222222222222222', name: 'general-chat', parentName: 'Community', publicReadable: false, verifiedReadable: true, visibility: 'verified' }),
     ],
-    pending: new Set(), warning: 'No role named "Verified" was found; showing @everyone-readable channels only.',
+    pending: new Set(), warning: 'Verified role ID 1422995711359848602 was not found in this server; showing @everyone-readable channels only.',
   }, cfg).toJSON();
   const labelledText = JSON.stringify(labelled);
   assert.match(labelledText, /Official · Public/);
   assert.match(labelledText, /Community · Verified only/);
   assert.match(labelledText, /1 public, 1 verified-only/);
-  assert.match(labelledText, /⚠️ No role named/);
+  assert.match(labelledText, /⚠️ Verified role ID/);
 
   // Chunking: >25 channels split into 25-option menus, 3 menus per page.
   const many = Array.from({ length: 80 }, (_, i) => descriptor({
