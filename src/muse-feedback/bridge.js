@@ -5,12 +5,15 @@
 // - Node built-in http only; no new dependency.
 // - Every route except GET /health requires `Authorization: Bearer <secret>`.
 // - It never posts to Discord itself. Creating a proposal invokes the
-//   injected onProposal callback, which posts it for human approve/reject.
+//   injected onProposal callback (review channel, pinging Alfadil), and
+//   chat replies / Muse-initiated messages go through the injected chat
+//   service, which posts ONLY in the private feedback/review channel.
 // - The store is injectable for smoke tests.
 
 const http = require('http');
 const crypto = require('crypto');
 const { config } = require('./config');
+const { createChatService } = require('./chat');
 
 const MAX_BODY_BYTES = 256 * 1024;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -69,7 +72,7 @@ function optionalDate(body, field) {
   return date;
 }
 
-function createBridgeServer({ cfg = config, store, onProposal = null } = {}) {
+function createBridgeServer({ cfg = config, store, onProposal = null, chatService = null } = {}) {
   if (!store) throw new Error('createBridgeServer requires a store');
   const hitsByIp = new Map();
 
@@ -161,6 +164,41 @@ function createBridgeServer({ cfg = config, store, onProposal = null } = {}) {
         return sendJson(res, 201, { proposal, reviewPosted });
       }
 
+
+      if (route === 'GET /feedback/chat') {
+        if (!chatService) return sendJson(res, 503, { error: 'Chat relay not available' });
+        const status = url.searchParams.get('status') || 'pending';
+        if (!['pending', 'answered', 'failed'].includes(status)) {
+          return sendJson(res, 400, { error: 'Invalid status' });
+        }
+        const result = await chatService.listPending({
+          status,
+          limit: url.searchParams.get('limit') || 20,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      const chatReplyMatch = url.pathname.match(/^\/feedback\/chat\/(\d+)\/reply$/);
+      if (req.method === 'POST' && chatReplyMatch) {
+        if (!chatService) return sendJson(res, 503, { error: 'Chat relay not available' });
+        const body = await readJsonBody(req);
+        const result = await chatService.replyToPrompt(
+          chatReplyMatch[1],
+          requireString(body, 'body', 20000),
+        );
+        return sendJson(res, 201, result);
+      }
+
+      if (route === 'POST /feedback/chat/messages') {
+        if (!chatService) return sendJson(res, 503, { error: 'Chat relay not available' });
+        const body = await readJsonBody(req);
+        const result = await chatService.sendMessage(
+          requireString(body, 'body', 20000),
+          { pingOwner: body.ping_owner === true },
+        );
+        return sendJson(res, 201, result);
+      }
+
       if (route === 'POST /feedback/runs') {
         const body = await readJsonBody(req);
         const run = await store.recordRun({
@@ -182,7 +220,7 @@ function createBridgeServer({ cfg = config, store, onProposal = null } = {}) {
   return server;
 }
 
-function startBridge({ cfg = config, store, onProposal = null } = {}) {
+function startBridge({ cfg = config, store, onProposal = null, chatService = null, postChatReply = null, postChatMessage = null } = {}) {
   if (!cfg.enabled || !cfg.bridgeEnabled) {
     console.log('[MuseFeedback] Bridge disabled.');
     return null;
@@ -191,7 +229,16 @@ function startBridge({ cfg = config, store, onProposal = null } = {}) {
     console.warn('[MuseFeedback] Bridge not started: MUSE_FEEDBACK_BRIDGE_SECRET is missing or shorter than 24 characters.');
     return null;
   }
-  const server = createBridgeServer({ cfg, store: store || require('./database'), onProposal });
+  const resolvedStore = store || require('./database');
+  const resolvedChat = chatService || ((postChatReply || postChatMessage)
+    ? createChatService({
+      store: resolvedStore,
+      postReply: postChatReply,
+      postMessage: postChatMessage,
+      reviewChannelId: cfg.reviewChannelId,
+    })
+    : null);
+  const server = createBridgeServer({ cfg, store: resolvedStore, onProposal, chatService: resolvedChat });
   server.listen(cfg.bridgePort, () => {
     console.log(`[MuseFeedback] Bridge listening on port ${cfg.bridgePort}.`);
   });

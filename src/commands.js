@@ -33,6 +33,7 @@ const staffSurvey = require('./staff-survey');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
 const inviteLogger = require('./invite-logger');
+const museFeedback = require('./muse-feedback');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -51,6 +52,7 @@ const staffRankingCommand = new SlashCommandBuilder()
 
 const commands = [
   ...inviteLogger.commands,
+  ...museFeedback.commands,
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('Send a message to a selected channel.')
