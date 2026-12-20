@@ -3,16 +3,21 @@
 // /muse-feedback-channels — Components V2 channel picker.
 //
 // A Manage Server admin runs the slash command and gets an ephemeral
-// Components V2 container with string-select menus listing every public
-// text/announcement/forum channel (25 options per menu, 3 menus per page,
+// Components V2 container with string-select menus listing every
+// community-readable text/announcement/forum channel — @everyone-readable
+// ("public") or Verified-role-readable ("verified-only"), since most NR:R
+// community channels grant View to Verified instead of @everyone
+// (25 options per menu, 3 menus per page,
 // Prev/Next to paginate). Current allowlist is pre-selected. Save persists
 // the selection to Postgres (muse_feedback_config) and applies it to the
 // live config immediately; Clear empties the pending selection (Save then
 // stores the empty list, so collection collects nothing).
 //
-// Private channels, logs-looking channels and the review channel are never
-// offered, and the selection is re-validated server-side on Save against
-// fresh guild channel data. Sessions expire after 15 minutes and only the
+// Channels readable only by staff/other roles, logs-looking channels and
+// the review channel are never offered, and the selection is re-validated
+// server-side on Save against fresh guild channel data. If the Verified
+// role cannot be resolved unambiguously the picker warns and falls back
+// to @everyone-readable channels only. Sessions expire after 15 minutes and only the
 // invoking admin can use a menu.
 
 const crypto = require('crypto');
@@ -38,7 +43,7 @@ const CUSTOM_ID_PREFIX = 'muse_feedback:picker:';
 
 const command = new SlashCommandBuilder()
   .setName('muse-feedback-channels')
-  .setDescription('Choose which public channels Muse feedback may analyse. Manage Server only.')
+  .setDescription('Choose which community channels Muse feedback may analyse. Manage Server only.')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .setContexts(InteractionContextType.Guild);
 
@@ -47,30 +52,49 @@ function truncate(text, max) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-// Build plain descriptors (see channel-selection.js) from a guild's
-// channels, sorted the way members see them (position, then name).
-function describeGuildChannels(guild) {
+// Resolve community access for a guild: the Verified role (or a warning
+// when it cannot be resolved unambiguously) plus plain channel
+// descriptors (see channel-selection.js), sorted the way members see
+// them (position, then name).
+function describeGuildChannels(guild, cfg = {}) {
   const everyone = guild.roles.everyone;
-  return [...guild.channels.cache.values()]
-    .map((channel) => ({
-      id: channel.id,
-      name: channel.name || '',
-      type: channel.type,
-      guildId: guild.id,
-      parentName: channel.parent?.name || null,
-      position: channel.rawPosition ?? channel.position ?? 0,
-      publicReadable: Boolean(
-        everyone && channel.permissionsFor?.(everyone)?.has(PermissionFlagsBits.ViewChannel),
-      ),
-    }))
+  const roleDescriptors = [...(guild.roles.cache?.values() || [])]
+    .map((role) => ({ id: role.id, name: role.name }));
+  const { role: verifiedDescriptor, warning } = selection.resolveVerifiedRole(roleDescriptors, cfg);
+  const verifiedRole = verifiedDescriptor
+    ? guild.roles.cache.get(verifiedDescriptor.id) || null
+    : null;
+  const canView = (channel, role) => Boolean(
+    role && channel.permissionsFor?.(role)?.has(PermissionFlagsBits.ViewChannel),
+  );
+  const channels = [...guild.channels.cache.values()]
+    .map((channel) => {
+      const publicReadable = canView(channel, everyone);
+      const verifiedReadable = canView(channel, verifiedRole);
+      return {
+        id: channel.id,
+        name: channel.name || '',
+        type: channel.type,
+        guildId: guild.id,
+        parentName: channel.parent?.name || null,
+        position: channel.rawPosition ?? channel.position ?? 0,
+        publicReadable,
+        verifiedReadable,
+        communityReadable: publicReadable || verifiedReadable,
+        visibility: publicReadable ? 'public' : (verifiedReadable ? 'verified' : null),
+      };
+    })
     .sort((a, b) => (a.position - b.position) || a.name.localeCompare(b.name));
+  return { channels, verifiedRole, warning };
 }
 
 function eligibleChannels(guild, cfg) {
-  return describeGuildChannels(guild).filter((channel) => selection.isSelectableChannel(channel, {
+  const { channels, warning } = describeGuildChannels(guild, cfg);
+  const eligible = channels.filter((channel) => selection.isSelectableChannel(channel, {
     reviewChannelId: cfg.reviewChannelId,
     guildId: guild.id,
   }));
+  return { eligible, warning };
 }
 
 function buildPickerContainer(session, cfg, { notice = null } = {}) {
@@ -85,18 +109,22 @@ function buildPickerContainer(session, cfg, { notice = null } = {}) {
   const container = new ContainerBuilder().setAccentColor(0x00eaff);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
     '## 📋 Muse feedback channels\n'
-    + 'Select the public channels Muse may analyse for community feedback. '
-    + 'Private channels, logs channels and the review channel are never offered.',
+    + 'Select the community channels Muse may analyse for community feedback. '
+    + 'Public (@everyone) and Verified-only channels are offered; staff-only/private '
+    + 'channels, logs channels and the review channel are never offered.',
   ));
   container.addSeparatorComponents(
     new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small),
   );
+  const publicCount = session.eligible.filter((c) => c.visibility === 'public').length;
+  const verifiedCount = session.eligible.length - publicCount;
   const lines = [
-    `**Saved selection:** ${cfg.channelIds.length} channel(s) · **Pending:** ${session.pending.size} of ${session.eligible.length} eligible`,
+    `**Saved selection:** ${cfg.channelIds.length} channel(s) · **Pending:** ${session.pending.size} of ${session.eligible.length} eligible (${publicCount} public, ${verifiedCount} verified-only)`,
     `Page ${page + 1} of ${pages} · Collection is currently **${session.collectionOn ? 'ON' : 'OFF'}** (env gates still apply after saving).`,
-    'Tick/untick channels, use **Select all public** or **Clear**, then press **Save**. '
+    'Tick/untick channels, use **Select all community** or **Clear**, then press **Save**. '
     + 'Nothing changes until you save. This menu expires in 15 minutes.',
   ];
+  if (session.warning) lines.push(`⚠️ ${session.warning}`);
   if (notice) lines.push(notice);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));
 
@@ -111,7 +139,10 @@ function buildPickerContainer(session, cfg, { notice = null } = {}) {
       .addOptions(chunk.map((channel) => ({
         label: truncate(`#${channel.name}`, 100),
         value: channel.id,
-        description: truncate(channel.parentName || 'No category', 100),
+        description: truncate(
+          `${channel.parentName || 'No category'} · ${channel.visibility === 'verified' ? 'Verified only' : 'Public'}`,
+          100,
+        ),
         default: session.pending.has(channel.id),
       })));
     container.addActionRowComponents(new ActionRowBuilder().addComponents(menu));
@@ -130,7 +161,7 @@ function buildPickerContainer(session, cfg, { notice = null } = {}) {
       .setDisabled(page >= pages - 1),
     new ButtonBuilder()
       .setCustomId(`${CUSTOM_ID_PREFIX}${session.id}:all`)
-      .setLabel('Select all public')
+      .setLabel('Select all community')
       .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`${CUSTOM_ID_PREFIX}${session.id}:clear`)
@@ -186,9 +217,11 @@ function createChannelPicker({ cfg, getStore, isCollectionOn }) {
       return replyEphemeral(interaction, '❌ Muse feedback is configured for a different server.');
     }
     await interaction.guild.channels.fetch().catch(() => null);
-    const eligible = eligibleChannels(interaction.guild, cfg);
+    await interaction.guild.roles.fetch().catch(() => null);
+    const { eligible, warning } = eligibleChannels(interaction.guild, cfg);
     if (eligible.length === 0) {
-      return replyEphemeral(interaction, 'ℹ️ No public text/announcement/forum channels are eligible for feedback collection.');
+      return replyEphemeral(interaction, 'ℹ️ No community-readable text/announcement/forum channels are eligible for feedback collection.'
+        + (warning ? ` ⚠️ ${warning}` : ''));
     }
     pruneSessions();
     const eligibleIds = new Set(eligible.map((channel) => channel.id));
@@ -197,6 +230,7 @@ function createChannelPicker({ cfg, getStore, isCollectionOn }) {
       userId: interaction.user.id,
       guildId: interaction.guildId,
       eligible,
+      warning,
       pending: new Set(cfg.channelIds.filter((id) => eligibleIds.has(id))),
       page: 0,
       collectionOn: Boolean(isCollectionOn()),
@@ -263,9 +297,12 @@ function createChannelPicker({ cfg, getStore, isCollectionOn }) {
     // menu opened. Rejected channels are dropped, never stored.
     const guild = interaction.guild;
     await guild.channels.fetch().catch(() => null);
+    await guild.roles.fetch().catch(() => null);
+    const fresh = describeGuildChannels(guild, cfg);
+    session.warning = fresh.warning;
     const { accepted, rejected } = selection.validateSelection(
       [...session.pending],
-      describeGuildChannels(guild),
+      fresh.channels,
       { reviewChannelId: cfg.reviewChannelId, guildId: guild.id },
     );
     try {
@@ -281,6 +318,11 @@ function createChannelPicker({ cfg, getStore, isCollectionOn }) {
     }
     sessions.delete(session.id);
     const container = buildSavedContainer(accepted.length, Boolean(isCollectionOn()));
+    if (session.warning) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+        `⚠️ ${session.warning}`,
+      ));
+    }
     if (rejected.length > 0) {
       container.addTextDisplayComponents(new TextDisplayBuilder().setContent(
         '⚠️ Dropped as ineligible: '

@@ -5,11 +5,14 @@
 // the picker UI (channel-picker.js) builds plain channel descriptors and
 // the store (database.js) persists the chosen IDs.
 //
-// Safety rule: only public (@everyone-readable) text / announcement / forum
-// channels may ever be selected. Private channels, DMs, voice/category
-// channels, the proposal review channel, and channels whose name looks
-// like a logs channel are rejected here even if a stale menu or a crafted
-// interaction submits them.
+// Safety rule: only community-readable text / announcement / forum
+// channels may ever be selected. Community-readable means @everyone OR the
+// Verified role can view the channel (most NR:R community channels grant
+// View to Verified instead of @everyone; unverified members only see the
+// official channels). Channels readable only by staff/other roles, DMs,
+// voice/category channels, the proposal review channel, and channels whose
+// name looks like a logs channel are rejected here even if a stale menu or
+// a crafted interaction submits them.
 
 // Discord ChannelType values (kept numeric to stay dependency-free).
 const CHANNEL_TYPE = {
@@ -48,7 +51,43 @@ function looksLikeLogsChannel(name) {
     .some((token) => token === 'log' || token === 'logs');
 }
 
-// Descriptor shape: { id, name, type, guildId, publicReadable }.
+// Resolve the Verified role from plain role descriptors [{ id, name }].
+// An explicit role ID (cfg.verifiedRoleId) wins; otherwise match
+// cfg.verifiedRoleName exactly, case-insensitive. Zero or multiple name
+// matches never guess: role is null and warning explains the fallback to
+// @everyone-only eligibility.
+function resolveVerifiedRole(roles, cfg = {}) {
+  const list = roles || [];
+  if (cfg.verifiedRoleId) {
+    const role = list.find((r) => r.id === cfg.verifiedRoleId) || null;
+    return {
+      role,
+      warning: role ? null
+        : `Verified role ID ${cfg.verifiedRoleId} was not found in this server; `
+          + 'showing @everyone-readable channels only.',
+    };
+  }
+  const wanted = String(cfg.verifiedRoleName || 'Verified').trim().toLowerCase();
+  const matches = list.filter((r) => String(r.name || '').trim().toLowerCase() === wanted);
+  if (matches.length === 1) return { role: matches[0], warning: null };
+  if (matches.length === 0) {
+    return {
+      role: null,
+      warning: `No role named "${cfg.verifiedRoleName || 'Verified'}" was found; `
+        + 'showing @everyone-readable channels only.',
+    };
+  }
+  return {
+    role: null,
+    warning: `${matches.length} roles are named "${cfg.verifiedRoleName || 'Verified'}"; `
+      + 'refusing to guess which is the Verified role, so only '
+      + '@everyone-readable channels are shown. Set MUSE_FEEDBACK_VERIFIED_ROLE_ID to disambiguate.',
+  };
+}
+
+// Descriptor shape: { id, name, type, guildId, publicReadable,
+// verifiedReadable, communityReadable, visibility } where visibility is
+// 'public' (@everyone), 'verified' (Verified role only) or null.
 // Returns null when selectable, otherwise a short rejection reason.
 function channelRejectionReason(channel, { reviewChannelId = null, guildId = null } = {}) {
   if (!channel || !channel.id) return 'not-found';
@@ -57,7 +96,9 @@ function channelRejectionReason(channel, { reviewChannelId = null, guildId = nul
   if (!SELECTABLE_TYPES.has(channel.type)) return 'unsupported-type';
   if (reviewChannelId && channel.id === reviewChannelId) return 'review-channel';
   if (looksLikeLogsChannel(channel.name)) return 'logs-channel';
-  if (!channel.publicReadable) return 'private';
+  const communityReadable = channel.communityReadable
+    ?? Boolean(channel.publicReadable || channel.verifiedReadable);
+  if (!communityReadable) return 'private';
   return null;
 }
 
@@ -125,6 +166,7 @@ module.exports = {
   MENUS_PER_PAGE,
   sanitizeChannelIds,
   looksLikeLogsChannel,
+  resolveVerifiedRole,
   channelRejectionReason,
   isSelectableChannel,
   validateSelection,
