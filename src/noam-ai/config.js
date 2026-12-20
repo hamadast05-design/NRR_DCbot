@@ -40,5 +40,12 @@ const config = {
   collectionNoticeAcknowledged:
     (process.env.NOAM_COLLECTION_NOTICE_ACKNOWLEDGED ?? process.env.NOAM_COLLECTION_NOTICE_ACK) === 'true',
   collectionEnabled: process.env.NOAM_COLLECTION_ENABLED === 'true',
+  // Shared-collector allowlist (PR #2): only these channels (and public
+  // threads under them) are indexed. Empty = collect nothing. This replaces
+  // the original all-public-channels crawl with a safer explicit list.
+  collectionChannelIds: [...new Set(String(process.env.NOAM_COLLECTION_CHANNEL_IDS || '')
+    .split(/[,\s]+/).map(value => value.trim()).filter(value => /^\d{17,20}$/.test(value)))],
+  collectionMaxPerChannel: Math.min(50000, Math.max(1,
+    Number.parseInt(process.env.NOAM_COLLECTION_MAX_PER_CHANNEL || '5000', 10) || 5000)),
 };
 module.exports = { config };

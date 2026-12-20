@@ -12,6 +12,8 @@ A modular AI character simulation for the NRR Discord bot, powered by the Gemini
 
 - NOAM_COLLECTION_NOTICE_ACKNOWLEDGED: Set to `true` only after the server-wide data-use notice has been published.
 - NOAM_COLLECTION_ENABLED: Live-collection kill switch. Set to `true` to collect new eligible public messages; set to `false` to stop live collection.
+- NOAM_COLLECTION_CHANNEL_IDS: Comma-separated allowlist of public channel IDs Noam may index (public threads under them included). Empty = collect nothing. Collection uses the shared core in `src/message-collection` (same privacy rules as Muse feedback) and no longer crawls every public channel; a configured channel that is not visible to @everyone is never collected.
+- NOAM_COLLECTION_MAX_PER_CHANNEL: Optional per-channel cap for historical backfill; defaults to 5000.
 
 The code also accepts the shorter `NOAM_COLLECTION_NOTICE_ACK` name as an alias.
 
@@ -49,14 +51,15 @@ Do not add guesses or private staff/member information. Add a source/date in the
 
 ## Privacy-first activation
 
-1. Publish a server-wide notice explaining that eligible public messages from the last 12 months may be processed by this AI knowledge feature, that sensitive content is filtered, and that members can use !noam-optout at any time.
+1. Publish a server-wide notice explaining that eligible public messages in the designated channels from the last 12 months may be processed by this AI knowledge feature, that sensitive content is filtered, and that members can use !noam-optout at any time.
 2. After the notice has been published, set `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true` in Railway.
-3. Run `!noam-collect` in the NRR server as a member with Manage Server permission. Collection resumes from saved per-channel cursors.
-4. Set `NOAM_COLLECTION_ENABLED=true` to include new eligible public messages going forward. Set it to `false` to stop live collection.
-5. Use `!noam-status` and `!noam-diagnose` to inspect collection and runtime health.
-6. Members can use `!noam-optout` to delete their stored messages and conversation history, or `!noam-optin` to participate again. Deleted historical messages are not restored.
+3. Set `NOAM_COLLECTION_CHANNEL_IDS` to the public channels Noam may index.
+4. Run `!noam-collect` in the NRR server as a member with Manage Server permission. Collection covers the allowlisted channels and their public threads; re-running is safe (bounded, idempotent upserts) but rescans instead of resuming mid-channel.
+5. Set `NOAM_COLLECTION_ENABLED=true` to include new eligible public messages going forward. Set it to `false` to stop live collection.
+6. Use `!noam-status` and `!noam-diagnose` to inspect collection and runtime health.
+7. Members can use `!noam-optout` to delete their stored messages and conversation history, or `!noam-optin` to participate again. Deleted historical messages are not restored.
 
-The historical Discord collector indexes public guild text and announcement channels visible to @everyone, plus active and paginated archived public threads (including forum posts) discoverable through Discord. It excludes DMs, private channels, private threads, bots, webhooks, and messages matching basic sensitive-data patterns.
+The historical Discord collector indexes the allowlisted public guild text and announcement channels visible to @everyone, plus active and paginated archived public threads (including forum posts) under them. It excludes DMs, private channels, private threads, bots, webhooks, opted-out members, and messages matching the shared sensitive-data patterns in `src/message-collection`. Edits that make a stored message ineligible delete the stored copy; deletions remove it.
 
 ## Runtime behavior
 

@@ -190,6 +190,7 @@ async function handleAdminCommands(message){
       'Thread discovery errors: '+Number(s.discovery_error_count||0),
       'Collection notice acknowledged: '+(config.collectionNoticeAcknowledged?'Yes':'No'),
       'Live collection enabled: '+(config.collectionEnabled?'Yes':'No'),
+      'Allowlisted collection channels: '+(config.collectionChannelIds?.length||0)+' (NOAM_COLLECTION_CHANNEL_IDS)',
     ].join('\n'),allowedMentions:{parse:[]}});
     return true;
   }
@@ -197,7 +198,11 @@ async function handleAdminCommands(message){
     await message.reply({content:'Historical collection is locked until the server-wide data-use notice has been published. After publishing it, set NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true in Railway and redeploy.',allowedMentions:{parse:[]}});
     return true;
   }
-  await message.reply({content:'⏳ Starting historical public-channel collection in the background. Use !noam-status to check progress.',allowedMentions:{parse:[]}});
+  if(!config.collectionChannelIds?.length){
+    await message.reply({content:'Historical collection is locked until NOAM_COLLECTION_CHANNEL_IDS lists the public channels Noam may index (comma-separated channel IDs in Railway, then redeploy). Collection is allowlist-based; it no longer crawls every public channel.',allowedMentions:{parse:[]}});
+    return true;
+  }
+  await message.reply({content:'⏳ Starting historical collection of allowlisted public channels in the background. Use !noam-status to check progress.',allowedMentions:{parse:[]}});
   collector.collectGuild(message.guild).then(result=>console.log('[NoamAI] Historical collection finished:',result))
     .catch(error=>console.error('[NoamAI] Historical collection failed:',error));
   return true;
@@ -288,6 +293,10 @@ async function handleMessage(message){
 }
 async function handleMessageDelete(message){
   if(!message?.id) return;
-  await store.deleteMessage(message.id).catch(error=>console.error('[NoamAI] Deleted-message cleanup failed:',error?.message||error));
+  await collector.handleMessageDelete(message).catch(error=>console.error('[NoamAI] Deleted-message cleanup failed:',error?.message||error));
 }
-module.exports={migrate,handleMessage,handleMessageDelete};
+async function handleMessageUpdate(oldMessage,newMessage){
+  if(!newMessage?.id) return;
+  await collector.handleMessageUpdate(oldMessage,newMessage).catch(error=>console.error('[NoamAI] Edited-message sync failed:',error?.message||error));
+}
+module.exports={migrate,handleMessage,handleMessageDelete,handleMessageUpdate};
