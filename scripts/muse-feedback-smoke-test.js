@@ -139,7 +139,7 @@ async function testConfig() {
   const off = loadConfig({});
   assert.strictEqual(off.enabled, false);
   // Review channel defaults to the ID stored in the repo; env overrides.
-  assert.strictEqual(DEFAULT_REVIEW_CHANNEL_ID, '1584103524340338802');
+  assert.strictEqual(DEFAULT_REVIEW_CHANNEL_ID, '1584148005286715463');
   assert.strictEqual(off.reviewChannelId, DEFAULT_REVIEW_CHANNEL_ID);
   assert.strictEqual(
     loadConfig({ MUSE_FEEDBACK_REVIEW_CHANNEL_ID: '999999999999999999' }).reviewChannelId,
