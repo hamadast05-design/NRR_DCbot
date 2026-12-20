@@ -3,16 +3,19 @@
 // Muse feedback module: independent feedback collector + private bridge API
 // + human approve/reject flow for proposals. See README.md in this folder.
 //
-// Safety posture: everything is off by default (see config.js). Nothing in
-// this module posts to Discord or takes action on a proposal without a
-// human pressing Approve, and even then it only records the decision —
-// acting on approved proposals is deliberately out of scope for PR 1.
+// Safety posture: everything is off by default (see config.js). The only
+// Discord posting this module does is inside Alfadil's private
+// feedback/review channel: proposals for approve/reject (pinging him),
+// replies to his chat prompts, and Muse-initiated digests/brainstorm
+// notes. Approving a proposal only records the decision; nothing public
+// posts or executes without Alfadil's approval.
 
 const { config, collectionReady } = require('./config');
 const collector = require('./collector');
 const { startBridge } = require('./bridge');
 const channelSelection = require('./channel-selection');
 const { createChannelPicker, command: channelPickerCommand } = require('./channel-picker');
+const chat = require('./chat');
 
 let client = null;
 let bridgeServer = null;
@@ -42,18 +45,17 @@ function truncate(text, max) {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
-async function postProposalForReview(proposal) {
-  if (!client || !config.reviewChannelId) return false;
-  const channel = client.channels.cache.get(config.reviewChannelId)
-    || await client.channels.fetch(config.reviewChannelId).catch(() => null);
-  if (!channel?.send) return false;
+function buildProposalMessage(proposal) {
 
   const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+  const kindLabel = proposal.kind === 'brainstorm'
+    ? "Brainstorm (Muse's own idea)"
+    : (proposal.kind || 'idea');
   const embed = new EmbedBuilder()
     .setTitle(truncate(`Muse proposal: ${proposal.title}`, 256))
     .setDescription(truncate(proposal.body, 3500))
     .addFields(
-      { name: 'Kind', value: truncate(proposal.kind || 'idea', 100), inline: true },
+      { name: 'Kind', value: truncate(kindLabel, 100), inline: true },
       { name: 'Status', value: 'Pending review', inline: true },
     )
     .setFooter({ text: `Proposal #${proposal.id} — approving only records the decision; nothing runs automatically.` });
@@ -70,12 +72,97 @@ async function postProposalForReview(proposal) {
       .setLabel('Reject')
       .setStyle(ButtonStyle.Danger),
   );
-  const sent = await channel.send({
+  return {
+    content: `<@${config.ownerUserId}>`,
     embeds: [embed],
     components: [row],
-    allowedMentions: { parse: [] },
-  });
+    allowedMentions: { users: [config.ownerUserId] },
+  };
+}
+
+async function postProposalForReview(proposal) {
+  if (!client || !config.reviewChannelId) return false;
+  const channel = await getReviewChannel();
+  if (!channel) return false;
+  const sent = await channel.send(buildProposalMessage(proposal));
   await store().setProposalReviewMessage(proposal.id, channel.id, sent.id);
+  return true;
+}
+
+
+async function getReviewChannel() {
+  if (!client || !config.reviewChannelId) return null;
+  const channel = client.channels.cache.get(config.reviewChannelId)
+    || await client.channels.fetch(config.reviewChannelId).catch(() => null);
+  return channel?.send ? channel : null;
+}
+
+// Post Muse's answer as a reply to Alfadil's original prompt when possible.
+// Private channel only; mentions restricted to Alfadil.
+async function postChatReply(prompt, body) {
+  const channel = await getReviewChannel();
+  if (!channel) throw new Error('Private feedback channel is not reachable');
+  if (channel.id !== config.reviewChannelId) throw new Error('Refusing to post outside the private channel');
+  const chunks = chat.chunkText(body);
+  const sentIds = [];
+  const original = prompt.discord_message_id
+    ? await channel.messages.fetch(prompt.discord_message_id).catch(() => null)
+    : null;
+  for (let i = 0; i < chunks.length; i += 1) {
+    const payload = {
+      content: chunks[i],
+      allowedMentions: i === 0 ? { users: [config.ownerUserId] } : { parse: [] },
+    };
+    const sent = (i === 0 && original)
+      ? await original.reply(payload)
+      : await channel.send(payload);
+    sentIds.push(sent.id);
+  }
+  return sentIds;
+}
+
+// Muse-initiated message (digest / brainstorm note). Private channel only.
+async function postChatMessage(body, { pingOwner = false } = {}) {
+  const channel = await getReviewChannel();
+  if (!channel) throw new Error('Private feedback channel is not reachable');
+  if (channel.id !== config.reviewChannelId) throw new Error('Refusing to post outside the private channel');
+  const text = pingOwner ? `<@${config.ownerUserId}> ${body}` : body;
+  const chunks = chat.chunkText(text);
+  const sentIds = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    const sent = await channel.send({
+      content: chunks[i],
+      allowedMentions: pingOwner && i === 0 ? { users: [config.ownerUserId] } : { parse: [] },
+    });
+    sentIds.push(sent.id);
+  }
+  return sentIds;
+}
+
+// Capture Alfadil addressing the bot in the private channel. Returns true
+// when the message was in the private channel (handled or deliberately
+// ignored) so it is never collected as community feedback.
+async function handleChatPrompt(message) {
+  if (message.channelId !== config.reviewChannelId) return false;
+  let referencedAuthorId = null;
+  if (message.reference?.messageId) {
+    const referenced = await message.channel.messages
+      .fetch(message.reference.messageId).catch(() => null);
+    referencedAuthorId = referenced?.author?.id || null;
+  }
+  const prompt = chat.detectChatPrompt(message, {
+    cfg: config,
+    botUserId: client?.user?.id,
+    referencedAuthorId,
+  });
+  if (!prompt) return true; // private channel chatter is never collected
+  const pending = await store().countPendingChatPrompts();
+  if (pending >= chat.MAX_PENDING_PROMPTS) {
+    await message.react('⏳').catch(() => {});
+    return true;
+  }
+  const { inserted } = await store().createChatPrompt(prompt);
+  if (inserted) await message.react('👀').catch(() => {});
   return true;
 }
 
@@ -103,7 +190,7 @@ async function initialize(discordClient) {
     console.error('[MuseFeedback] Database setup failed; module stays inactive:', error);
     return;
   }
-  bridgeServer = startBridge({ onProposal: postProposalForReview });
+  bridgeServer = startBridge({ onProposal: postProposalForReview, postChatReply, postChatMessage });
   console.log(
     `[MuseFeedback] Ready. Collection ${collectionReady() ? 'ON' : 'OFF'} `
     + `(${config.channelIds.length} allowlisted channel(s), notice acknowledged: ${config.noticeAcknowledged}).`,
@@ -145,7 +232,7 @@ async function handleCommands(message) {
           `Module enabled: ${config.enabled} · Collection ready: ${collectionReady()}`,
           `Allowlisted channels: ${config.channelIds.length} · Notice acknowledged: ${config.noticeAcknowledged}`,
           `Stored messages: ${stats.messages} from ${stats.authors} author(s) in ${stats.channels} channel(s)`,
-          `Opt-outs: ${stats.optouts} · Pending proposals: ${stats.pending_proposals}`,
+          `Opt-outs: ${stats.optouts} · Pending proposals: ${stats.pending_proposals} · Pending chat prompts: ${stats.pending_chat_prompts ?? 0}`,
           `Retention: ${config.retentionDays} days · Bridge: ${bridgeServer ? 'listening' : 'off'}`,
         ].join('\n'),
         allowedMentions: { parse: [] },
@@ -169,6 +256,7 @@ async function handleCommands(message) {
 async function handleMessage(message) {
   if (!config.enabled || !message?.guildId || message.author?.bot || message.webhookId) return;
   if (config.guildId && message.guildId !== config.guildId) return;
+  if (await handleChatPrompt(message)) return;
   if (await handleCommands(message)) return;
   await collector.collectMessage(message);
 }
@@ -232,4 +320,8 @@ module.exports = {
   handleMessageDelete,
   handleInteraction,
   postProposalForReview,
+  postChatReply,
+  postChatMessage,
+  handleChatPrompt,
+  buildProposalMessage,
 };

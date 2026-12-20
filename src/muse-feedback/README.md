@@ -22,13 +22,18 @@ nothing until the variables below are set in Railway.
    stored. Edits update the copy (or delete it if it becomes ineligible);
    deletions remove it. Members can opt out at any time.
 2. **Bridge API** (`bridge.js`) — Node built-in `http`, Bearer-secret auth.
-   Muse reads collected feedback and submits digests/proposals. The bridge
-   never posts to Discord itself.
+   Muse reads collected feedback, submits digests/proposals, and uses the
+   private-channel conversation relay below. The bridge never posts to
+   Discord itself; posting happens through injected callbacks that only
+   ever target the private feedback/review channel.
 3. **Approval flow** (`index.js`) — proposals are posted to the private
    feedback/review channel (default ID stored in `config.js`;
    `MUSE_FEEDBACK_REVIEW_CHANNEL_ID` overrides) with Approve/Reject buttons
-   (Manage Server only). Approving **only records the decision**; acting on
-   approved proposals is deliberately out of scope for this PR.
+   (Manage Server only), pinging Alfadil (`DEFAULT_OWNER_USER_ID` in
+   `config.js`; `MUSE_FEEDBACK_OWNER_USER_ID` overrides). Proposals can be
+   feedback-derived or Muse's own independent ideas (`kind: "brainstorm"`,
+   rendered as such). Approving **only records the decision**; nothing
+   public posts or executes without Alfadil's approval.
 4. **Channel picker** (`channel-picker.js`) — `/muse-feedback-channels`
    (Manage Server only, ephemeral) opens a Components V2 menu listing every
    public text/announcement/forum channel, 25 per select menu and 3 menus
@@ -36,10 +41,25 @@ nothing until the variables below are set in Railway.
    channels and the review channel are never offered and are re-validated
    server-side on Save. Saving persists to `muse_feedback_config` and
    applies immediately; Clear + Save stores an empty selection.
+5. **Private-channel conversation relay** (`chat.js`) — in the private
+   feedback channel only, Alfadil (exact owner user ID) can mention the
+   bot or reply to one of its messages to talk to Muse: ask for
+   analytics, brainstorm, or give direction. The bot stores the prompt
+   (👀 reaction = queued; ⏳ = queue full at 20 pending) and Muse polls
+   the bridge, then replies through it; the bot posts the answer as a
+   reply to Alfadil's message. Muse can also initiate messages in that
+   channel (digests, independent brainstorm notes) without a prompt.
+   Everyone else, other channels, and DMs are ignored, and private-channel
+   chatter that doesn't address the bot is never stored or collected.
+   **Latency is honest:** Muse is an external agent polling on a
+   schedule, so replies and autonomous proposals arrive on Muse's check
+   cadence — this is not an instant in-bot model.
 
 Storage is the bot's existing Postgres, in this module's own tables only:
 `muse_feedback_messages`, `muse_feedback_optouts`, `muse_feedback_digests`,
-`muse_feedback_proposals`, `muse_feedback_runs`, `muse_feedback_config`.
+`muse_feedback_proposals`, `muse_feedback_runs`, `muse_feedback_config`,
+`muse_feedback_chat_messages` (chat prompts/replies, pruned with the same
+retention window).
 
 ## Activation checklist
 
@@ -89,7 +109,10 @@ All routes except `GET /health` require `Authorization: Bearer <secret>`.
 | `GET /feedback/digests?limit=` | Previous digests |
 | `POST /feedback/digests` | `{title, body, period_start?, period_end?}` |
 | `GET /feedback/proposals?status=&limit=` | Proposals, optionally filtered by status |
-| `POST /feedback/proposals` | `{kind?, title, body, rationale?}` — posts for review if a review channel is set |
+| `POST /feedback/proposals` | `{kind?, title, body, rationale?}` — posts for review in the private channel, pinging Alfadil |
+| `GET /feedback/chat?status=pending&limit=` | Pending chat prompts oldest first + last ~10 answered exchanges as context |
+| `POST /feedback/chat/:id/reply` | `{body}` — posts Muse's answer as a reply in the private channel; 409 if already answered |
+| `POST /feedback/chat/messages` | `{body, ping_owner?}` — Muse-initiated message, private channel only |
 | `POST /feedback/runs` | `{run_type, status?, detail?}` — audit trail for Muse's runs |
 
 ## Data-use notice template
@@ -113,7 +136,8 @@ node scripts/muse-feedback-smoke-test.js
 
 Covers config parsing (including the default review channel), collector
 eligibility/sensitive filtering, opt-out behaviour with a fake store,
-bridge auth/routes with a fake store, and channel-picker selection
+bridge auth/routes with a fake store, chat-relay detection/idempotency/
+chunking with fakes, and channel-picker selection
 validation, >25-channel menu chunking/pagination, and selection
 persistence load/save with a fake store. No live Discord or database
 needed (discord.js builders are exercised locally).

@@ -5,7 +5,8 @@
 // localhost port. Run: node scripts/muse-feedback-smoke-test.js
 
 const assert = require('assert');
-const { loadConfig, collectionReady, DEFAULT_REVIEW_CHANNEL_ID } = require('../src/muse-feedback/config');
+const { loadConfig, collectionReady, DEFAULT_REVIEW_CHANNEL_ID, DEFAULT_OWNER_USER_ID } = require('../src/muse-feedback/config');
+const chat = require('../src/muse-feedback/chat');
 const channelSelection = require('../src/muse-feedback/channel-selection');
 const { buildPickerContainer, command: pickerCommand } = require('../src/muse-feedback/channel-picker');
 const collector = require('../src/muse-feedback/collector');
@@ -42,7 +43,7 @@ function fakeMessage(overrides = {}) {
 }
 
 function fakeStore() {
-  const state = { messages: new Map(), optouts: new Set(), proposals: [], digests: [], runs: [] };
+  const state = { messages: new Map(), optouts: new Set(), proposals: [], digests: [], runs: [], chat: [], nextChatId: 1 };
   return {
     state,
     async isOptedOut(userId) { return state.optouts.has(userId); },
@@ -59,6 +60,78 @@ function fakeStore() {
       return row;
     },
     async recordRun(run) { const row = { id: state.runs.length + 1, ...run }; state.runs.push(row); return row; },
+    async createChatPrompt(record) {
+      const existing = state.chat.find((r) => r.discord_message_id === record.discordMessageId);
+      if (existing) return { prompt: existing, inserted: false };
+      const row = {
+        id: state.nextChatId++, direction: 'inbound', status: 'pending',
+        discord_message_id: record.discordMessageId, guild_id: record.guildId,
+        channel_id: record.channelId, author_id: record.authorId,
+        content: record.content, referenced_message_id: record.referencedMessageId,
+        created_at: record.createdAt,
+      };
+      state.chat.push(row);
+      return { prompt: row, inserted: true };
+    },
+    async countPendingChatPrompts() {
+      return state.chat.filter((r) => r.direction === 'inbound' && ['pending', 'answering'].includes(r.status)).length;
+    },
+    async listChatPrompts({ status = 'pending', limit = 20 } = {}) {
+      return state.chat
+        .filter((r) => r.direction === 'inbound' && (!status || r.status === status))
+        .slice(0, limit);
+    },
+    async listChatContext(limit = 10) {
+      return state.chat
+        .filter((r) => r.direction === 'inbound' && r.status === 'answered')
+        .slice(-limit)
+        .map((prompt) => ({
+          prompt_id: prompt.id, prompt: prompt.content,
+          reply: state.chat.find((r) => r.reply_to_chat_id === prompt.id)?.content || null,
+        }));
+    },
+    async getChatPrompt(id) {
+      return state.chat.find((r) => r.id === Number(id) && r.direction === 'inbound') || null;
+    },
+    async claimChatPrompt(id) {
+      const row = await this.getChatPrompt(id);
+      if (!row || row.status !== 'pending') return null;
+      row.status = 'answering';
+      return row;
+    },
+    async completeChatPrompt(id, { body, discordMessageIds }) {
+      const prompt = await this.getChatPrompt(id);
+      const row = {
+        id: state.nextChatId++, direction: 'outbound', status: 'sent',
+        channel_id: prompt.channel_id, author_id: 'muse', content: body,
+        reply_to_chat_id: prompt.id, discord_message_ids: discordMessageIds,
+      };
+      state.chat.push(row);
+      prompt.status = 'answered';
+      return row;
+    },
+    async failChatPrompt(id, error) {
+      const row = await this.getChatPrompt(id);
+      if (row) { row.status = 'failed'; row.error = error; }
+    },
+    async createOutboundChatMessage({ body, pingOwner, channelId }) {
+      const row = {
+        id: state.nextChatId++, direction: 'outbound', status: 'pending',
+        channel_id: channelId, author_id: 'muse', content: body, ping_owner: pingOwner,
+      };
+      state.chat.push(row);
+      return row;
+    },
+    async completeOutboundChatMessage(id, { discordMessageIds }) {
+      const row = state.chat.find((r) => r.id === id);
+      row.status = 'sent';
+      row.discord_message_ids = discordMessageIds;
+      return row;
+    },
+    async failOutboundChatMessage(id, error) {
+      const row = state.chat.find((r) => r.id === id);
+      if (row) { row.status = 'failed'; row.error = error; }
+    },
   };
 }
 
@@ -70,6 +143,12 @@ async function testConfig() {
   assert.strictEqual(off.reviewChannelId, DEFAULT_REVIEW_CHANNEL_ID);
   assert.strictEqual(
     loadConfig({ MUSE_FEEDBACK_REVIEW_CHANNEL_ID: '999999999999999999' }).reviewChannelId,
+    '999999999999999999',
+  );
+  assert.strictEqual(DEFAULT_OWNER_USER_ID, '1427371780087222463');
+  assert.strictEqual(off.ownerUserId, DEFAULT_OWNER_USER_ID);
+  assert.strictEqual(
+    loadConfig({ MUSE_FEEDBACK_OWNER_USER_ID: '999999999999999999' }).ownerUserId,
     '999999999999999999',
   );
   assert.strictEqual(collectionReady(off), false);
@@ -133,9 +212,18 @@ async function testBridge() {
   const cfg = readyConfig({ bridgeSecret: 'test-secret-that-is-long-enough' });
   const store = fakeStore();
   let reviewed = null;
+  const postedReplies = [];
+  const postedMessages = [];
+  const chatService = chat.createChatService({
+    store,
+    reviewChannelId: cfg.reviewChannelId,
+    postReply: async (prompt, body) => { postedReplies.push({ prompt, body }); return ['900000000000000001']; },
+    postMessage: async (body, opts) => { postedMessages.push({ body, opts }); return ['900000000000000002']; },
+  });
   const server = createBridgeServer({
     cfg,
     store,
+    chatService,
     onProposal: async (proposal) => { reviewed = proposal; return true; },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -168,6 +256,59 @@ async function testBridge() {
       body: JSON.stringify({ title: 'Missing body' }),
     });
     assert.strictEqual(res.status, 400);
+
+    // Chat relay: seed a pending prompt, list it, reply once (idempotent).
+    const seeded = await store.createChatPrompt({
+      discordMessageId: '800000000000000001', guildId: '444444444444444444',
+      channelId: cfg.reviewChannelId, authorId: cfg.ownerUserId,
+      content: 'What are players asking for?', referencedMessageId: null,
+      createdAt: new Date(),
+    });
+    const dup = await store.createChatPrompt({
+      discordMessageId: '800000000000000001', guildId: '444444444444444444',
+      channelId: cfg.reviewChannelId, authorId: cfg.ownerUserId,
+      content: 'duplicate', referencedMessageId: null, createdAt: new Date(),
+    });
+    assert.strictEqual(dup.inserted, false);
+    assert.strictEqual(dup.prompt.id, seeded.prompt.id);
+
+    res = await fetch(`${base}/feedback/chat?status=pending`, { headers: auth });
+    assert.strictEqual(res.status, 200);
+    let chatPayload = await res.json();
+    assert.strictEqual(chatPayload.prompts.length, 1);
+    assert.strictEqual(chatPayload.prompts[0].content, 'What are players asking for?');
+    assert.deepStrictEqual(chatPayload.context, []);
+
+    res = await fetch(`${base}/feedback/chat/${seeded.prompt.id}/reply`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ body: 'Mostly weekend events.' }),
+    });
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(postedReplies.length, 1);
+
+    res = await fetch(`${base}/feedback/chat/${seeded.prompt.id}/reply`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ body: 'again' }),
+    });
+    assert.strictEqual(res.status, 409); // no double-post
+    assert.strictEqual(postedReplies.length, 1);
+
+    res = await fetch(`${base}/feedback/chat?status=pending`, { headers: auth });
+    chatPayload = await res.json();
+    assert.strictEqual(chatPayload.prompts.length, 0);
+    assert.strictEqual(chatPayload.context.length, 1);
+    assert.strictEqual(chatPayload.context[0].reply, 'Mostly weekend events.');
+
+    res = await fetch(`${base}/feedback/chat/messages`, {
+      method: 'POST', headers: auth,
+      body: JSON.stringify({ body: 'Brainstorm: convoy Fridays.', ping_owner: true }),
+    });
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(postedMessages.length, 1);
+    assert.strictEqual(postedMessages[0].opts.pingOwner, true);
+    const outbound = store.state.chat.find((r) => r.content.startsWith('Brainstorm'));
+    assert.strictEqual(outbound.channel_id, cfg.reviewChannelId);
+    assert.strictEqual(outbound.status, 'sent');
 
     res = await fetch(`${base}/nope`, { headers: auth });
     assert.strictEqual(res.status, 404);
@@ -285,11 +426,65 @@ async function testChannelSelection() {
   console.log('ok - channel selection validation, chunking, picker menu, persistence');
 }
 
+
+async function testChatRelay() {
+  const cfg = readyConfig();
+  const BOT = '777777777777777777';
+  const base = {
+    id: '800000000000000010', guildId: '444444444444444444',
+    channelId: cfg.reviewChannelId,
+    author: { id: cfg.ownerUserId, bot: false }, webhookId: null,
+    content: `<@${BOT}> what is trending?`, reference: null,
+    mentions: { users: new Map([[BOT, {}]]) }, createdAt: new Date(),
+  };
+  const detected = chat.detectChatPrompt(base, { cfg, botUserId: BOT });
+  assert.ok(detected);
+  assert.strictEqual(detected.content, 'what is trending?'); // mention stripped
+
+  // Reply to a bot message counts; reply to anyone else does not.
+  const reply = { ...base, content: 'and events?', mentions: { users: new Map() }, reference: { messageId: '800000000000000009' } };
+  assert.ok(chat.detectChatPrompt(reply, { cfg, botUserId: BOT, referencedAuthorId: BOT }));
+  assert.strictEqual(chat.detectChatPrompt(reply, { cfg, botUserId: BOT, referencedAuthorId: '123' }), null);
+
+  // Everyone/everywhere else is ignored.
+  assert.strictEqual(chat.detectChatPrompt({ ...base, author: { id: '555555555555555555', bot: false } }, { cfg, botUserId: BOT }), null);
+  assert.strictEqual(chat.detectChatPrompt({ ...base, channelId: CHANNEL }, { cfg, botUserId: BOT }), null);
+  assert.strictEqual(chat.detectChatPrompt({ ...base, guildId: null }, { cfg, botUserId: BOT }), null);
+  assert.strictEqual(chat.detectChatPrompt({ ...base, author: { id: cfg.ownerUserId, bot: true } }, { cfg, botUserId: BOT }), null);
+  assert.strictEqual(chat.detectChatPrompt({ ...base, webhookId: '1' }, { cfg, botUserId: BOT }), null);
+  assert.strictEqual(chat.detectChatPrompt({ ...base, content: 'just chatting', mentions: { users: new Map() } }, { cfg, botUserId: BOT }), null);
+
+  // Prompt length cap.
+  const long = chat.detectChatPrompt(
+    { ...base, content: `<@${BOT}> ${'x'.repeat(5000)}` }, { cfg, botUserId: BOT },
+  );
+  assert.strictEqual(long.content.length, chat.MAX_PROMPT_CHARS);
+
+  // Chunking stays under the Discord limit and preserves content.
+  const body = Array.from({ length: 200 }, (_, i) => `line ${i} ${'y'.repeat(30)}`).join('\n');
+  const chunks = chat.chunkText(body);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every((c) => c.length <= chat.DISCORD_MESSAGE_LIMIT));
+  assert.strictEqual(chunks.join('\n'), body);
+
+  // Proposal payload pings Alfadil only and labels brainstorm ideas.
+  const { buildProposalMessage } = require('../src/muse-feedback/index');
+  const payload = buildProposalMessage({
+    id: 7, kind: 'brainstorm', title: 'Convoy Fridays', body: 'Weekly convoy.', rationale: 'Fun.',
+  });
+  assert.strictEqual(payload.content, `<@${cfg.ownerUserId}>`);
+  assert.deepStrictEqual(payload.allowedMentions, { users: [cfg.ownerUserId] });
+  const embedJson = payload.embeds[0].toJSON();
+  assert.strictEqual(embedJson.fields[0].value, "Brainstorm (Muse's own idea)");
+  console.log('ok - chat relay detection, chunking, proposal ping');
+}
+
 (async () => {
   await testConfig();
   await testChannelSelection();
   await testCollector();
   await testBridge();
+  await testChatRelay();
   console.log('All muse-feedback smoke tests passed.');
 })().catch((error) => {
   console.error(error);

@@ -36,6 +36,11 @@ function parseId(value) {
 // no Railway variable is needed; MUSE_FEEDBACK_REVIEW_CHANNEL_ID overrides.
 const DEFAULT_REVIEW_CHANNEL_ID = '1584103524340338802';
 
+// Alfadil's Discord user ID: the only person who can talk to Muse through
+// the private-channel relay, and who gets pinged on every proposal. Stored
+// in the repo; MUSE_FEEDBACK_OWNER_USER_ID overrides.
+const DEFAULT_OWNER_USER_ID = '1427371780087222463';
+
 function loadConfig(env = process.env) {
   return {
     // Master switch for the whole module (commands, collector, bridge).
@@ -52,6 +57,8 @@ function loadConfig(env = process.env) {
     // Where proposals are posted for approve/reject. Defaults to Alfadil's
     // private feedback channel in the repo; the env variable overrides it.
     reviewChannelId: parseId(env.MUSE_FEEDBACK_REVIEW_CHANNEL_ID) || DEFAULT_REVIEW_CHANNEL_ID,
+    // Owner for the private-channel conversation relay + proposal pings.
+    ownerUserId: parseId(env.MUSE_FEEDBACK_OWNER_USER_ID) || DEFAULT_OWNER_USER_ID,
     retentionDays: parseIntInRange(env.MUSE_FEEDBACK_RETENTION_DAYS, 90, 1, 365),
     backfillMaxDays: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_DAYS, 30, 1, 90),
     backfillMaxPerChannel: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL, 1000, 1, 5000),
@@ -71,6 +78,7 @@ function collectionReady(cfg = config) {
 
 module.exports = {
   DEFAULT_REVIEW_CHANNEL_ID,
+  DEFAULT_OWNER_USER_ID,
   config,
   loadConfig,
   collectionReady,
