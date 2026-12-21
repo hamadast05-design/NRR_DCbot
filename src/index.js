@@ -100,39 +100,7 @@ client.once(Events.ClientReady, async readyClient => {
     // Temporarily disabled by administrator request: no Chat Revival or automatic game-invitation messages.
     console.log('Chat Revival and automatic game invitations are disabled.');
 
-    for (const guild of readyClient.guilds.cache.values()) {
-      let after;
-      let totalSynced = 0;
 
-      while (true) {
-        // Fetch at most 1,000 members per page without adding them to the global Discord.js cache.
-        const members = await guild.members.list({
-          limit: 1000,
-          ...(after ? { after } : {}),
-          cache: false,
-        });
-
-        if (members.size === 0) break;
-
-        if (boosterGuild && guild.id === boosterGuild.id) {
-          await boosterPerks.syncGuild(guild, members);
-        }
-
-        for (const member of members.values()) {
-          if (!member.user.bot || config.allowBotTargets) {
-            await db.ensureMember(guild.id, member.id, true);
-          }
-        }
-
-        totalSynced += members.size;
-        after = members.last().id;
-        console.log(`Synced batch of ${members.size} members for ${guild.name} (total: ${totalSynced}).`);
-
-        if (members.size < 1000) break;
-      }
-
-      console.log(`Finished member sync for ${guild.name}: ${totalSynced} members.`);
-    }
   } catch (error) {
     console.error('Startup database sync failed:', error);
   }
