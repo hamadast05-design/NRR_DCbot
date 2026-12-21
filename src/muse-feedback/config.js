@@ -74,7 +74,10 @@ function loadConfig(env = process.env) {
     backfillMaxPerChannel: parseIntInRange(env.MUSE_FEEDBACK_BACKFILL_MAX_PER_CHANNEL, 1000, 1, 5000),
     bridgeEnabled: parseBool(env.MUSE_FEEDBACK_BRIDGE_ENABLED, false),
     bridgeSecret: String(env.MUSE_FEEDBACK_BRIDGE_SECRET || ''),
-    bridgePort: parseIntInRange(env.MUSE_FEEDBACK_BRIDGE_PORT || env.PORT, 3000, 1, 65535),
+    // bot-hosting.net assigns the primary port via SERVER_PORT; Railway used PORT.
+    bridgePort: parseIntInRange(
+      env.MUSE_FEEDBACK_BRIDGE_PORT || env.PORT || env.SERVER_PORT, 3000, 1, 65535,
+    ),
   };
 }
 

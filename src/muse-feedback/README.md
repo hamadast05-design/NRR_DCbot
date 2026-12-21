@@ -87,7 +87,9 @@ retention window).
      `MUSE_FEEDBACK_VERIFIED_ROLE_ID` (Verified-role override; the
      repo-stored default ID is used when unset)
 4. For the bridge (later, when Muse should connect):
-   - Generate a public domain for the Railway service.
+   - Expose a public domain/URL for the service. The bridge listens on
+     `MUSE_FEEDBACK_BRIDGE_PORT`, else `PORT` (Railway), else `SERVER_PORT`
+     (bot-hosting.net primary port), default 3000, bound to `0.0.0.0`.
    - `MUSE_FEEDBACK_BRIDGE_ENABLED=true`
    - `MUSE_FEEDBACK_BRIDGE_SECRET=<long random secret, 24+ characters>`
      Set it in Railway and give it to Muse through a secure flow — never
