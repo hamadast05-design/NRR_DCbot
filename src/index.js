@@ -39,71 +39,6 @@ const { registerApplicationCommands } = require('./command-registration');
 validate();
 
 
-const LEGACY_MEMBER_ROLE_ID = '1259221337252302878';
-const MIGRATED_MEMBER_ROLE_ID = '1559668399204864080';
-const ROLE_MIGRATION_KEY = 'nrr-legacy-member-role-migration-2026-11';
-
-async function migrateLegacyRoleMembersOnce(guild, members) {
-  const sourceRole = await guild.roles.fetch(LEGACY_MEMBER_ROLE_ID).catch(() => null);
-  if (!sourceRole) return;
-
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS nrr_one_time_migrations (
-      migration_key TEXT NOT NULL,
-      guild_id TEXT NOT NULL,
-      completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (migration_key, guild_id)
-    )
-  `);
-  const alreadyDone = await db.query(
-    'SELECT 1 FROM nrr_one_time_migrations WHERE migration_key = $1 AND guild_id = $2',
-    [ROLE_MIGRATION_KEY, guild.id]
-  );
-  if (alreadyDone.rowCount) {
-    console.log(`[Role Migration] Already completed for ${guild.name}; skipping.`);
-    return;
-  }
-
-  const targetRole = await guild.roles.fetch(MIGRATED_MEMBER_ROLE_ID).catch(() => null);
-  if (!targetRole) {
-    console.error(`[Role Migration] Target role ${MIGRATED_MEMBER_ROLE_ID} was not found in ${guild.name}.`);
-    return;
-  }
-
-  const matchingMembers = [...members.values()].filter(member => member.roles.cache.has(LEGACY_MEMBER_ROLE_ID));
-  console.log(`[Role Migration] Found ${matchingMembers.length} members with source role in ${guild.name}.`);
-  for (const member of matchingMembers) {
-    console.log(`[Role Migration] Member: ${member.user.tag} (${member.id})`);
-  }
-
-  let assigned = 0;
-  let alreadyHad = 0;
-  const failures = [];
-  for (const member of matchingMembers) {
-    if (member.roles.cache.has(MIGRATED_MEMBER_ROLE_ID)) {
-      alreadyHad++;
-      continue;
-    }
-    try {
-      await member.roles.add(targetRole, 'One-time migration from legacy member role');
-      assigned++;
-    } catch (error) {
-      failures.push({ userId: member.id, error: error?.message || String(error) });
-      console.error(`[Role Migration] Could not assign target role to ${member.id}:`, error);
-    }
-  }
-
-  if (failures.length === 0) {
-    await db.query(
-      'INSERT INTO nrr_one_time_migrations (migration_key, guild_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-      [ROLE_MIGRATION_KEY, guild.id]
-    );
-  } else {
-    console.warn(`[Role Migration] ${failures.length} assignment(s) failed; incomplete migration will retry on the next startup.`);
-  }
-  console.log(`[Role Migration] Finished for ${guild.name}: ${assigned} assigned, ${alreadyHad} already had the role, ${failures.length} failed.`);
-}
-
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.DirectMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.GuildMessageReactions],
 });
@@ -166,15 +101,37 @@ client.once(Events.ClientReady, async readyClient => {
     console.log('Chat Revival and automatic game invitations are disabled.');
 
     for (const guild of readyClient.guilds.cache.values()) {
-      const members = await guild.members.fetch();
-      await migrateLegacyRoleMembersOnce(guild, members).catch(error => console.error(`[Role Migration] Failed for ${guild.name}:`, error));
-      if (boosterGuild && guild.id === boosterGuild.id) await boosterPerks.syncGuild(guild, members);
-      for (const member of members.values()) {
-        if (!member.user.bot || config.allowBotTargets) {
-          await db.ensureMember(guild.id, member.id, true);
+      let after;
+      let totalSynced = 0;
+
+      while (true) {
+        // Fetch at most 1,000 members per page without adding them to the global Discord.js cache.
+        const members = await guild.members.list({
+          limit: 1000,
+          ...(after ? { after } : {}),
+          cache: false,
+        });
+
+        if (members.size === 0) break;
+
+        if (boosterGuild && guild.id === boosterGuild.id) {
+          await boosterPerks.syncGuild(guild, members);
         }
+
+        for (const member of members.values()) {
+          if (!member.user.bot || config.allowBotTargets) {
+            await db.ensureMember(guild.id, member.id, true);
+          }
+        }
+
+        totalSynced += members.size;
+        after = members.last().id;
+        console.log(`Synced batch of ${members.size} members for ${guild.name} (total: ${totalSynced}).`);
+
+        if (members.size < 1000) break;
       }
-      console.log(`Synced ${members.size} members for ${guild.name}.`);
+
+      console.log(`Finished member sync for ${guild.name}: ${totalSynced} members.`);
     }
   } catch (error) {
     console.error('Startup database sync failed:', error);
