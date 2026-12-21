@@ -151,6 +151,14 @@ async function testConfig() {
     loadConfig({ MUSE_FEEDBACK_OWNER_USER_ID: '999999999999999999' }).ownerUserId,
     '999999999999999999',
   );
+  // Bridge port: explicit override wins, then PORT (Railway), then
+  // SERVER_PORT (bot-hosting.net primary port), default 3000.
+  assert.strictEqual(off.bridgePort, 3000);
+  assert.strictEqual(loadConfig({ SERVER_PORT: '25663' }).bridgePort, 25663);
+  assert.strictEqual(loadConfig({ PORT: '8080', SERVER_PORT: '25663' }).bridgePort, 8080);
+  assert.strictEqual(
+    loadConfig({ MUSE_FEEDBACK_BRIDGE_PORT: '9000', PORT: '8080' }).bridgePort, 9000,
+  );
   assert.strictEqual(collectionReady(off), false);
   assert.deepStrictEqual(off.channelIds, []);
 

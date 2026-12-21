@@ -239,7 +239,7 @@ function startBridge({ cfg = config, store, onProposal = null, chatService = nul
     })
     : null);
   const server = createBridgeServer({ cfg, store: resolvedStore, onProposal, chatService: resolvedChat });
-  server.listen(cfg.bridgePort, () => {
+  server.listen(cfg.bridgePort, '0.0.0.0', () => {
     console.log(`[MuseFeedback] Bridge listening on port ${cfg.bridgePort}.`);
   });
   server.on('error', (error) => console.error('[MuseFeedback] Bridge server error:', error));
