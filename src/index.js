@@ -36,6 +36,7 @@ const verificationTickets = require('./verification-tickets');
 const snowballSystem = require('./snowball');
 const inviteLogger = require('./invite-logger');
 const { registerApplicationCommands } = require('./command-registration');
+const unverifiedRole = require('./unverified-role');
 
 validate();
 
@@ -68,6 +69,7 @@ client.once(Events.ClientReady, async readyClient => {
     await creatorApplications.migrate();
     await verificationTickets.migrate();
     await crustStaffPoints.migrate();
+    await unverifiedRole.migrate();
     if (config.staffQuestsEnabled) {
       crustStaffPoints.startRetryWorker();
       await staffQuests.initialize(readyClient);
@@ -144,6 +146,7 @@ async function handleAutomationControlMessage(message) {
 
 client.on(Events.GuildMemberAdd, async member => {
   try { await inviteLogger.onMemberAdd(member); } catch (error) { console.error('[InviteLogger] Join handler failed:', error); }
+  try { await unverifiedRole.onMemberAdd(member); } catch (error) { console.error('[UnverifiedRole] Join handler failed:', error); }
   if (!member.user.bot || config.allowBotTargets) {
     await db.setMemberActive(member.guild.id, member.id, true).catch(error => console.error('Member add sync failed:', error));
   }
@@ -157,6 +160,7 @@ client.on(Events.GuildMemberRemove, async member => {
 
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   await boosterPerks.onMemberUpdate(oldMember, newMember).catch(error => console.error('Booster perk boost-session update failed:', error));
+  try { await unverifiedRole.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[UnverifiedRole] Member update handler failed:', error); }
 });
 
 client.on(Events.MessageDelete, async message => {
