@@ -32,6 +32,7 @@ const staffQuests = require('./staff-quests');
 const staffSurvey = require('./staff-survey');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
+const unverifiedRole = require('./unverified-role');
 const inviteLogger = require('./invite-logger');
 const museFeedback = require('./muse-feedback');
 
@@ -60,6 +61,7 @@ const commands = [
     .addStringOption(o => o.setName('channel_id').setDescription('Text channel or existing forum post thread ID.').setRequired(true).setMinLength(17).setMaxLength(22)),
   ...creatorProgram.commands,
   ...creatorApplications.commands,
+  ...unverifiedRole.commands,
   ...boosterPerks.commands,
   gamePanel.command,
   santaGiftSystem.command,
@@ -543,6 +545,7 @@ async function handleInteraction(interaction) {
   if (interaction.isButton() && interaction.customId.startsWith('christmas_tree:')) return christmasTreeSystem.handleButton(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('snowball:')) return snowballSystem.handleButton(interaction);
   if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
+  if (unverifiedRole.handles(interaction)) return unverifiedRole.handle(interaction);
   if (creatorProgram.handles(interaction)) return creatorProgram.handle(interaction);
   if (await staffSurvey.handle(interaction)) return;
   if (await staffQuests.handle(interaction)) return;
