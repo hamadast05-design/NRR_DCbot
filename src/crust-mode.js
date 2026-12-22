@@ -53,7 +53,7 @@ async function handleCommand(interaction) {
       '',
       'Direct-message protection needs Manage Messages + Send Messages. Webhook protection additionally needs View Audit Log + Manage Webhooks.',
       'This setting resets to OFF whenever the bot restarts.',
-    ].join('\\n'),
+    ].join('\n'),
     components: [buttonRow(interaction.user.id, enabled)],
     ephemeral: true,
     allowedMentions: { parse: [] },
@@ -88,7 +88,7 @@ async function handleInteraction(interaction) {
         : 'Crust Mode is off. Messages and webhooks pass through normally.',
       '',
       'This setting resets to OFF whenever the bot restarts.',
-    ].join('\\n'),
+    ].join('\n'),
     components: [buttonRow(interaction.user.id, enabled)],
     allowedMentions: { parse: [] },
   });
