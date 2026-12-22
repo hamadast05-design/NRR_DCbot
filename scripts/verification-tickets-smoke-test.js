@@ -188,6 +188,8 @@ async function main() {
   assert.ok(panelJson.includes('🔐 Stuck verifying?'));
   assert.ok(panelJson.includes('🎫 Open a verification ticket'));
   assert.ok(panelJson.includes('correct Roblox account'));
+  assert.ok(panelJson.includes("isn't working for you, code never arrives"));
+  assert.ok(!panelJson.includes('—'), 'no em dashes in panel');
   assert.ok(vt.panel().toJSON().components.some(c => c.type === 14), 'divider separator before button');
   assert.ok(panelJson.includes(vt.SAFETY_LINE));
   const modalJson = vt.ticketModal().toJSON();
@@ -241,8 +243,17 @@ async function main() {
   });
   await vt.handle(verified);
   assert.strictEqual(verified.calls.modals.length, 0);
-  assert.ok(verified.calls.replies[0].content.includes('already verified'));
+  assert.strictEqual(verified.calls.replies[0].content, "You're already verified.");
   assert.strictEqual(state.tickets.length, 0);
+
+  // Verified but member not cached on interaction: fetch decides
+  const uncached = button('verifyticket:open', {
+    member: { id: '111111111111111111' },
+    guild: fakeGuild({ members: { '111111111111111111': fakeMember({ id: '111111111111111111', username: 'stuckmember', roleIds: [vt.VERIFIED_ROLE_ID] }) } }),
+  });
+  await vt.handle(uncached);
+  assert.strictEqual(uncached.calls.modals.length, 0);
+  assert.strictEqual(uncached.calls.replies[0].content, "You're already verified.");
 
   // Unverified member: modal opens
   const open = button('verifyticket:open');

@@ -57,6 +57,13 @@ function separator() {
 function isVerifiedMember(interaction) {
   return Boolean(interaction.member?.roles?.cache?.has?.(VERIFIED_ROLE_ID));
 }
+async function hasVerifiedRole(interaction) {
+  if (isVerifiedMember(interaction)) return true;
+  // Member/roles may not be cached on the interaction; fetch before deciding.
+  if (interaction.member?.roles?.cache) return false;
+  const member = await interaction.guild?.members?.fetch?.(interaction.user.id).catch(() => null);
+  return Boolean(member?.roles?.cache?.has?.(VERIFIED_ROLE_ID));
+}
 function isStaff(interaction, settings) {
   if (interaction.memberPermissions?.has?.(ADMINISTRATOR)) return true;
   return Boolean(settings?.staff_role_id
@@ -91,7 +98,7 @@ function panel() {
   const container = new ContainerBuilder().setAccentColor(PENDING_ACCENT);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🔐 Stuck verifying?'));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
-    "If verification isn't working for you — code never arrives, account already linked, error messages, anything — open a ticket and our Staff Team will help you get sorted.",
+    "If verification isn't working for you, code never arrives, account already linked, error messages, anything, open a ticket and our Staff Team will help you get sorted.",
     '',
     "Before opening a ticket, please double-check you're using the correct Roblox account and that you've followed the verification steps above.",
     '',
@@ -279,8 +286,8 @@ async function postPanel(interaction) {
 
 // Pre-modal guards shared by the panel button and (re-checked) modal submit.
 async function openBlocker(interaction) {
-  if (isVerifiedMember(interaction)) {
-    return "You're already verified — if something else is broken, please use the normal report/support route instead.";
+  if (await hasVerifiedRole(interaction)) {
+    return "You're already verified.";
   }
   const settings = await getSettings(interaction.guildId);
   if (!settings) return 'Verification tickets are not set up yet. Please contact staff.';
@@ -557,5 +564,5 @@ module.exports = {
   PREFIX, VERIFIED_ROLE_ID, DENIED_COOLDOWN_DAYS, SAFETY_LINE,
   DEFAULT_TICKET_CATEGORY_ID, DEFAULT_STAFF_ROLE_ID, PANEL_CHANNEL_ID,
   panel, ticketModal, verdictModal, ticketControls,
-  isVerifiedMember, isStaff, validateSubmission, cooldownRemainingMs, channelNameFor,
+  isVerifiedMember, hasVerifiedRole, isStaff, validateSubmission, cooldownRemainingMs, channelNameFor,
 };
