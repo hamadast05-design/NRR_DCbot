@@ -104,13 +104,11 @@ async function isTargetCreatedWebhook(message) {
 
   const logs = await message.guild.fetchAuditLogs({
     type: AuditLogEvent.WebhookCreate,
-    limit: 25,
+    limit: 100,
   });
-  const now = Date.now();
   const matchingEntry = logs.entries.find(entry =>
     (entry.targetId === message.webhookId || entry.target?.id === message.webhookId) &&
-    (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID) &&
-    now - entry.createdTimestamp < 10 * 60 * 1000
+    (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID)
   );
 
   if (!matchingEntry) return false;
@@ -182,7 +180,7 @@ async function onMessage(message) {
   // Webhook messages are checked before author.bot because webhook authors are not ordinary members.
   if (message.webhookId) return blockTargetWebhook(message);
 
-  if (message.author?.bot || message.author?.id !== TARGET_USER_ID) return false;
+  if (message.author?.id !== TARGET_USER_ID) return false;
 
   const botMember = message.guild.members.me;
   const permissions = botMember && message.channel.permissionsFor(botMember);
