@@ -36,6 +36,7 @@ const verificationTickets = require('./verification-tickets');
 const inviteLogger = require('./invite-logger');
 const museFeedback = require('./muse-feedback');
 const unverifiedRole = require('./unverified-role');
+const crustMode = require('./crust-mode');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -53,6 +54,7 @@ const staffRankingCommand = new SlashCommandBuilder()
     .addChoices({ name: 'Messages', value: 'messages' }, { name: 'Punishments', value: 'punishments' }));
 
 const commands = [
+  crustMode.command,
   ...inviteLogger.commands,
   ...museFeedback.commands,
   new SlashCommandBuilder()
@@ -544,6 +546,7 @@ async function handleSay(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (await crustMode.handleInteraction(interaction)) return;
   if (interaction.isButton() && interaction.customId.startsWith('christmas_tree:')) return christmasTreeSystem.handleButton(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('snowball:')) return snowballSystem.handleButton(interaction);
   if (creatorApplications.handles(interaction)) return creatorApplications.handle(interaction);
@@ -564,6 +567,7 @@ async function handleInteraction(interaction) {
   if (interaction.isChatInputCommand()) {
     if (['invite-info', 'invite-leaderboard', 'invite-analytics'].includes(interaction.commandName)) return inviteLogger.handleCommand(interaction);
     if (interaction.commandName === 'say') return handleSay(interaction);
+    if (interaction.commandName === 'crust-mode') return crustMode.handleCommand(interaction);
     if (interaction.commandName === 'santa_gift') return santaGiftSystem.handleCommand(interaction);
     if (interaction.commandName === 'water_tree') return christmasTreeSystem.handleCommand(interaction);
     if (interaction.commandName === 'snowball') return snowballSystem.handleCommand(interaction);
