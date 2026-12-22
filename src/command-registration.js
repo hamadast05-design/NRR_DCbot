@@ -58,7 +58,7 @@ async function registerApplicationCommands() {
 
   if (config.staffGuildId) {
     const staffRoute = Routes.applicationGuildCommands(config.clientId, config.staffGuildId);
-    const staffCommands = [staffRankingCommand.toJSON(), crustTest.command.toJSON(), ...staffSurveyCommands.map(command => command.toJSON()), ...(config.staffQuestsEnabled ? staffQuestCommands.map(command => command.toJSON()) : [])];
+    const staffCommands = [staffRankingCommand.toJSON(), crustTest.command.toJSON(), require('./crust-mode').command.toJSON(), ...staffSurveyCommands.map(command => command.toJSON()), ...(config.staffQuestsEnabled ? staffQuestCommands.map(command => command.toJSON()) : [])];
     console.log('Registering Staff Server commands: ranking, Crust test, feedback survey' + (config.staffQuestsEnabled ? ', and Daily Staff Quests...' : ' (Staff Quests paused)...'));
     await rest.put(staffRoute, { body: staffCommands });
     console.log('Staff Server commands registered successfully.');
