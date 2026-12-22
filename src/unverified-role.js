@@ -29,6 +29,16 @@ const MANAGE_ROLES = PermissionFlagsBits.ManageRoles;
 // At this pace ~1,000 grants take roughly 5+ minutes of background work.
 const DEFAULT_GRANT_DELAY_MS = 300;
 const PROGRESS_EVERY_OPS = 100;
+// guild.members.fetch() sends gateway opcode 8 (Request Guild Members),
+// which Discord rate-limits hard (observed live: "Request with opcode 8 was
+// rate limited. Retry after 6.782 seconds."). Retry with backoff instead of
+// surfacing that as a failed backfill.
+const DEFAULT_FETCH_MAX_ATTEMPTS = 5;
+const DEFAULT_FETCH_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000];
+// A just-fetched member list is reused briefly so back-to-back commands
+// (dry-run then real run) do not fire opcode 8 again. Join/verify handlers
+// keep roles correct for anyone who arrives in the meantime.
+const DEFAULT_FETCH_CACHE_TTL_MS = 60000;
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -39,11 +49,15 @@ function createUnverifiedRole(deps = {}) {
   const verifiedRoleId = deps.verifiedRoleId || VERIFIED_ROLE_ID;
   const defaultUnverifiedRoleId = deps.defaultUnverifiedRoleId || DEFAULT_UNVERIFIED_ROLE_ID;
   const grantDelayMs = deps.grantDelayMs ?? DEFAULT_GRANT_DELAY_MS;
+  const fetchMaxAttempts = deps.fetchMaxAttempts ?? DEFAULT_FETCH_MAX_ATTEMPTS;
+  const fetchRetryDelaysMs = deps.fetchRetryDelaysMs || DEFAULT_FETCH_RETRY_DELAYS_MS;
+  const fetchCacheTtlMs = deps.fetchCacheTtlMs ?? DEFAULT_FETCH_CACHE_TTL_MS;
   const delay = deps.sleep || sleep;
   const logger = deps.logger || console;
 
   const roleIdCache = new Map(); // guildId -> unverified role id
   const runningBackfills = new Set(); // guildIds with a backfill in flight
+  const memberListCache = new Map(); // guildId -> { at, members }
 
   const commands = [
     new SlashCommandBuilder()
@@ -199,6 +213,84 @@ function createUnverifiedRole(deps = {}) {
     return summary;
   }
 
+  function isRateLimitError(error) {
+    if (!error) return false;
+    if (error.code === 429 || error.status === 429 || error.httpStatus === 429) return true;
+    return /rate limit|opcode 8/i.test(String(error.message || error));
+  }
+
+  // Discord reports the wait in several shapes: a numeric retryAfter
+  // (milliseconds from discord.js REST errors, seconds in raw API bodies),
+  // data.retry_after (seconds), or only inside the message text
+  // ("Retry after 6.782 seconds"). Normalise all of them to milliseconds.
+  function retryAfterMs(error) {
+    const numeric = [error?.retryAfter, error?.retry_after, error?.data?.retry_after]
+      .find(value => typeof value === 'number' && Number.isFinite(value) && value > 0);
+    if (numeric !== undefined) return numeric < 1000 ? Math.ceil(numeric * 1000) : Math.ceil(numeric);
+    const match = /retry after\s+([\d.]+)\s*(ms|milliseconds?|seconds?|s)\b/i
+      .exec(String(error?.message || ''));
+    if (match) {
+      const value = parseFloat(match[1]);
+      if (Number.isFinite(value) && value > 0) {
+        return /^m/i.test(match[2]) ? Math.ceil(value) : Math.ceil(value * 1000);
+      }
+    }
+    return null;
+  }
+
+  // Fetch every guild member, surviving opcode-8 rate limits. Reuses a
+  // fresh-enough member list (our own recent fetch, or a gateway cache that
+  // already covers ~the whole guild) instead of firing opcode 8 again.
+  // Throws a clear error only after bounded attempts; callers change no
+  // roles before this resolves, so failing here is always safe to re-run.
+  async function fetchAllMembers(guild, options = {}) {
+    const cached = memberListCache.get(guild.id);
+    if (cached && Date.now() - cached.at < fetchCacheTtlMs) return cached.members;
+
+    const cache = guild.members?.cache;
+    const cacheSize = typeof cache?.size === 'number' ? cache.size : 0;
+    const memberCount = guild.memberCount || 0;
+    if (cacheSize > 0 && memberCount > 0 && cacheSize >= Math.floor(memberCount * 0.95)) {
+      const members = [...cache.values()];
+      memberListCache.set(guild.id, { at: Date.now(), members });
+      return members;
+    }
+
+    let lastError = null;
+    for (let attempt = 1; attempt <= fetchMaxAttempts; attempt += 1) {
+      try {
+        const fetched = await guild.members.fetch();
+        const members = typeof fetched.values === 'function' ? [...fetched.values()] : [...fetched];
+        memberListCache.set(guild.id, { at: Date.now(), members });
+        return members;
+      } catch (error) {
+        lastError = error;
+        if (!isRateLimitError(error) || attempt >= fetchMaxAttempts) break;
+        const waitMs = retryAfterMs(error)
+          ?? fetchRetryDelaysMs[Math.min(attempt - 1, fetchRetryDelaysMs.length - 1)]
+          ?? 60000;
+        logger.warn(
+          '[UnverifiedRole] Member fetch rate limited (attempt ' + attempt + '/' + fetchMaxAttempts
+          + '), retrying in ' + waitMs + 'ms.',
+        );
+        if (options.onRetry) {
+          await options.onRetry({ attempt, maxAttempts: fetchMaxAttempts, waitMs }).catch(() => {});
+        }
+        await delay(waitMs);
+      }
+    }
+    if (isRateLimitError(lastError)) {
+      throw new Error(
+        'Discord rate limited the member-list request after ' + fetchMaxAttempts
+        + ' attempts. Wait a minute and run the backfill again; no roles were changed.',
+      );
+    }
+    throw new Error(
+      'Could not fetch the member list: ' + (lastError?.message || 'unknown error')
+      + '. No roles were changed.',
+    );
+  }
+
   async function backfill(guild, options = {}) {
     const dryRun = options.dryRun !== false;
     const onProgress = options.onProgress || null;
@@ -213,8 +305,12 @@ function createUnverifiedRole(deps = {}) {
       const check = checkBotCanManage(guild, role);
       if (!check.ok) return { ok: false, error: check.error };
 
-      const members = await guild.members.fetch();
-      const list = typeof members.values === 'function' ? [...members.values()] : [...members];
+      let list;
+      try {
+        list = await fetchAllMembers(guild, { onRetry: options.onFetchRetry || null });
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
       const summary = classify(list, roleId);
       const result = {
         ok: true,
@@ -317,6 +413,13 @@ function createUnverifiedRole(deps = {}) {
     let lastEdit = 0;
     const result = await backfill(interaction.guild, {
       dryRun,
+      onFetchRetry: async ({ attempt, maxAttempts, waitMs }) => {
+        await interaction.editReply({
+          content: '⏳ Discord rate limited the member-list request. Retrying in '
+            + Math.ceil(waitMs / 1000) + 's (attempt ' + (attempt + 1) + '/' + maxAttempts + ')…',
+          allowedMentions: { parse: [] },
+        });
+      },
       onProgress: async progress => {
         const now = Date.now();
         if (now - lastEdit < 15000 && progress.processed < progress.totalOperations) return;
@@ -384,6 +487,7 @@ function createUnverifiedRole(deps = {}) {
     onMemberAdd,
     onMemberUpdate,
     backfill,
+    fetchAllMembers,
     classify,
     checkBotCanManage,
     getUnverifiedRoleId,

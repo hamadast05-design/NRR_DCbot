@@ -44,7 +44,7 @@ function fakeMember({ id, bot = false, roleIds = [], guild }) {
   return member;
 }
 
-function fakeGuild({ members = [], botHighestPosition = 10, manageRoles = true, unverifiedPosition = 1 } = {}) {
+function fakeGuild({ members = [], botHighestPosition = 10, manageRoles = true, unverifiedPosition = 1, fetchImpl = null, cacheMembers = null } = {}) {
   const unverifiedRole = { id: UNVERIFIED, position: unverifiedPosition, managed: false, members: { size: 0 } };
   const guild = {
     id: 'guild-1',
@@ -58,7 +58,13 @@ function fakeGuild({ members = [], botHighestPosition = 10, manageRoles = true, 
         permissions: { has: () => manageRoles },
         roles: { highest: { position: botHighestPosition } },
       },
-      async fetch() { return new Map(members.map(m => [m.id, m])); },
+      cache: new Map((cacheMembers || []).map(m => [m.id, m])),
+      fetchCalls: 0,
+      async fetch() {
+        this.fetchCalls += 1;
+        if (fetchImpl) return fetchImpl(this.fetchCalls);
+        return new Map(members.map(m => [m.id, m]));
+      },
     },
   };
   for (const member of members) member.guild = guild;
@@ -210,6 +216,60 @@ async function main() {
     assert.strictEqual(concurrent.ok, false);
     assert.match(concurrent.error, /already running/);
     await running;
+  }
+
+  // Opcode-8 rate limit, then success: backfill retries, honouring the
+  // retry-after parsed from Discord's message, and completes normally.
+  {
+    const waits = [];
+    const system = makeSystem({ sleep: async ms => { waits.push(ms); } });
+    const members = [fakeMember({ id: 'r1' }), fakeMember({ id: 'r2', roleIds: [VERIFIED_ROLE_ID] })];
+    const { guild } = fakeGuild({
+      members,
+      fetchImpl: call => {
+        if (call <= 2) throw new Error('Request with opcode 8 was rate limited. Retry after 6.782 seconds.');
+        return new Map(members.map(m => [m.id, m]));
+      },
+    });
+    const result = await system.backfill(guild, { dryRun: false });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.granted, 1);
+    assert.strictEqual(guild.members.fetchCalls, 3);
+    assert.deepStrictEqual(waits, [6782, 6782]);
+  }
+
+  // Persistent rate limit: bounded attempts, exponential fallback waits when
+  // no retry-after is given, clear error, and nothing granted.
+  {
+    const waits = [];
+    const system = makeSystem({ sleep: async ms => { waits.push(ms); } });
+    const members = [fakeMember({ id: 'r3' })];
+    const { guild } = fakeGuild({
+      members,
+      fetchImpl: () => { throw new Error('Request with opcode 8 was rate limited.'); },
+    });
+    const result = await system.backfill(guild, { dryRun: false });
+    assert.strictEqual(result.ok, false);
+    assert.match(result.error, /rate limited the member-list request after 5 attempts/);
+    assert.match(result.error, /no roles were changed/);
+    assert.strictEqual(guild.members.fetchCalls, 5);
+    assert.deepStrictEqual(waits, [5000, 15000, 30000, 60000]);
+    assert.deepStrictEqual(members[0].roles.added, []);
+  }
+
+  // A gateway cache that already covers the guild avoids opcode 8 entirely.
+  {
+    const system = makeSystem();
+    const members = [fakeMember({ id: 'c1' }), fakeMember({ id: 'c2', roleIds: [VERIFIED_ROLE_ID] })];
+    const { guild } = fakeGuild({
+      members,
+      cacheMembers: members,
+      fetchImpl: () => { throw new Error('fetch must not be called when cache covers the guild'); },
+    });
+    const result = await system.backfill(guild, { dryRun: true });
+    assert.strictEqual(result.ok, true);
+    assert.strictEqual(result.total, 2);
+    assert.strictEqual(guild.members.fetchCalls, 0);
   }
 
   // Setup override persists through the settings table.
