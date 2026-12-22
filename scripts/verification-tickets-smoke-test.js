@@ -93,8 +93,12 @@ function roleCache(ids) {
   return { has: id => ids.includes(id) };
 }
 function fakeMember({ id, username, roleIds = [], joined = Date.now() - 86400000 }) {
-  return {
+  const held = [...roleIds];
+  const member = {
     id,
+    roleIds: held,
+    grants: [],
+    removals: [],
     user: {
       id, username, tag: username + '#0001',
       createdTimestamp: Date.now() - 90 * 86400000,
@@ -102,15 +106,26 @@ function fakeMember({ id, username, roleIds = [], joined = Date.now() - 86400000
       send: async () => {},
     },
     roles: {
-      cache: roleCache(roleIds),
+      cache: roleCache(held),
       highest: { position: 10 },
-      add: async (role, reason) => { fakeMember.lastGrant = { roleId: role.id, reason }; },
+      add: async (role, reason) => {
+        const roleId = role.id || role;
+        member.grants.push({ roleId, reason });
+        if (!held.includes(roleId)) held.push(roleId);
+      },
+      remove: async (role, reason) => {
+        const roleId = role.id || role;
+        member.removals.push({ roleId, reason });
+        const index = held.indexOf(roleId);
+        if (index !== -1) held.splice(index, 1);
+      },
     },
     joinedTimestamp: joined,
     permissions: { has: () => true },
   };
+  return member;
 }
-function fakeGuild({ members = {}, botHighest = 10 } = {}) {
+function fakeGuild({ members = {}, botHighest = 10, manageRoles = true } = {}) {
   const sent = [];
   const channel = {
     id: TICKET_CHANNEL, type: 0,
@@ -123,14 +138,16 @@ function fakeGuild({ members = {}, botHighest = 10 } = {}) {
     sent, channel,
     roles: {
       everyone: { id: GUILD },
+      cache: { get: () => null },
       fetch: async id => (id === vt.VERIFIED_ROLE_ID
         ? { id, position: 5 }
-        : id === STAFF_ROLE ? { id, position: 8 } : null),
+        : id === vt.UNVERIFIED_ROLE_ID ? { id, position: 3 }
+          : id === STAFF_ROLE ? { id, position: 8 } : null),
     },
     members: {
       me: {
         id: '999999999999999999',
-        permissions: { has: () => true },
+        permissions: { has: flag => manageRoles || flag !== PermissionFlagsBits.ManageRoles },
         roles: { highest: { position: botHighest } },
       },
       fetch: async id => members[id] || null,
@@ -184,14 +201,20 @@ async function main() {
   assert.deepStrictEqual(opts, ['ticket_category', 'staff_role']);
 
   // Panel + modal shape
-  const panelJson = JSON.stringify(vt.panel().toJSON());
+  const panelData = vt.panel().toJSON();
+  const panelJson = JSON.stringify(panelData);
+  assert.strictEqual(panelData.accent_color, 0xea281b, 'panel accent #EA281B');
   assert.ok(panelJson.includes('🔐 Stuck verifying?'));
   assert.ok(panelJson.includes('🎫 Open a verification ticket'));
-  assert.ok(panelJson.includes('correct Roblox account'));
+  assert.ok(!panelJson.includes('correct Roblox account'), 'double-check section removed');
   assert.ok(panelJson.includes("isn't working for you, code never arrives"));
   assert.ok(!panelJson.includes('—'), 'no em dashes in panel');
-  assert.ok(vt.panel().toJSON().components.some(c => c.type === 14), 'divider separator before button');
-  assert.ok(panelJson.includes(vt.SAFETY_LINE));
+  assert.ok(panelData.components.some(c => c.type === 14), 'divider separator before button');
+  assert.ok(panelJson.includes('-# *⚠ ' + vt.SAFETY_LINE + '*'), 'warning as italic subtext with ⚠');
+  const panelButton = panelData.components
+    .flatMap(c => c.components || []).find(c => c.type === 2);
+  assert.strictEqual(panelButton.style, 2, 'panel button is Secondary (light grey)');
+  assert.strictEqual(panelButton.label, '🎫 Open a verification ticket');
   const modalJson = vt.ticketModal().toJSON();
   const fields = modalJson.components.map(row => row.components[0]);
   assert.deepStrictEqual(fields.map(f => [f.custom_id, f.required, f.max_length]), [
@@ -289,8 +312,10 @@ async function main() {
   await vt.handle(claim);
   assert.strictEqual(state.tickets[0].claimed_by, '222222222222222222');
 
-  // Manual verify: role granted, audit fields recorded
-  const member = fakeMember({ id: '111111111111111111', username: 'stuckmember' });
+  // Manual verify: Verified role granted, Unverified removed, audit recorded
+  const member = fakeMember({
+    id: '111111111111111111', username: 'stuckmember', roleIds: [vt.UNVERIFIED_ROLE_ID],
+  });
   const verifySubmit = fakeInteraction({
     isModalSubmit: () => true, customId: 'verifyticket:verify-submit:1',
     user: { id: '222222222222222222', username: 'staff', tag: 'staff#0001' },
@@ -302,7 +327,12 @@ async function main() {
   assert.strictEqual(state.tickets[0].status, 'verified_manually');
   assert.strictEqual(state.tickets[0].decided_by, '222222222222222222');
   assert.ok(state.tickets[0].decision_reason.includes('alt check clear'));
-  assert.strictEqual(fakeMember.lastGrant, undefined, 'bot must not grant Verified role');
+  assert.deepStrictEqual(member.grants.map(g => g.roleId), [vt.VERIFIED_ROLE_ID], 'bot grants Verified role');
+  assert.ok(member.grants[0].reason.includes('ticket #1'), 'grant audit reason names ticket');
+  assert.deepStrictEqual(member.removals.map(r => r.roleId), [vt.UNVERIFIED_ROLE_ID], 'Unverified removed');
+  assert.ok(member.roleIds.includes(vt.VERIFIED_ROLE_ID));
+  assert.ok(!member.roleIds.includes(vt.UNVERIFIED_ROLE_ID));
+  assert.ok(verifySubmit.calls.edits[0].includes('Verified role granted'));
 
   // Deny path + cooldown + staff reopen override
   state.tickets.push({
@@ -337,27 +367,76 @@ async function main() {
   await vt.handle(reopen);
   assert.strictEqual(denied.status, 'pending');
 
-  // Attestation works regardless of bot role hierarchy (no role grant)
+  // Hierarchy failure: clear error, ticket state unchanged, retry succeeds
   state.tickets.push({
     id: 3, guild_id: GUILD, user_id: '777777777777777777', roblox_username: 'NewUser',
     issue: 'error', tried: null, ticket_channel_id: TICKET_CHANNEL,
     status: 'pending', claimed_by: null, decided_by: null, decision_reason: null,
     submitted_at: new Date(), decided_at: null,
   });
-  const attest = fakeInteraction({
+  const blockedMember = fakeMember({
+    id: '777777777777777777', username: 'newuser', roleIds: [vt.UNVERIFIED_ROLE_ID],
+  });
+  const blocked = fakeInteraction({
     isModalSubmit: () => true, customId: 'verifyticket:verify-submit:3',
     user: { id: '222222222222222222', username: 'staff', tag: 'staff#0001' },
     member: fakeMember({ id: '222222222222222222', username: 'staff', roleIds: [STAFF_ROLE] }),
-    fields: { getTextInputValue: () => 'Staff verified via Discord manual verify.' },
+    guild: fakeGuild({ members: { '777777777777777777': blockedMember }, botHighest: 5 }),
+    fields: { getTextInputValue: () => 'Checked; looks legit.' },
   });
-  await vt.handle(attest);
-  assert.strictEqual(state.tickets.find(t => t.id === 3).status, 'verified_manually');
-  assert.strictEqual(fakeMember.lastGrant, undefined);
+  await vt.handle(blocked);
+  const ticket3 = state.tickets.find(t => t.id === 3);
+  assert.strictEqual(ticket3.status, 'pending', 'hierarchy failure leaves ticket pending');
+  assert.strictEqual(ticket3.decided_by, null);
+  assert.strictEqual(blockedMember.grants.length, 0, 'no grant attempted past pre-check');
+  assert.ok(blocked.calls.edits[0].includes('Could not grant the Verified role'));
+  assert.ok(blocked.calls.edits[0].includes('unchanged'));
+
+  const retry = fakeInteraction({
+    isModalSubmit: () => true, customId: 'verifyticket:verify-submit:3',
+    user: { id: '222222222222222222', username: 'staff', tag: 'staff#0001' },
+    member: fakeMember({ id: '222222222222222222', username: 'staff', roleIds: [STAFF_ROLE] }),
+    guild: fakeGuild({ members: { '777777777777777777': blockedMember }, botHighest: 10 }),
+    fields: { getTextInputValue: () => 'Checked; looks legit.' },
+  });
+  await vt.handle(retry);
+  assert.strictEqual(ticket3.status, 'verified_manually', 'retry after hierarchy fix succeeds');
+  assert.ok(blockedMember.roleIds.includes(vt.VERIFIED_ROLE_ID));
+  assert.ok(!blockedMember.roleIds.includes(vt.UNVERIFIED_ROLE_ID));
+
+  // Idempotent: member already has Verified (e.g. verified normally
+  // mid-ticket) — no duplicate grant, Unverified still cleaned, verdict
+  // recorded.
+  state.tickets.push({
+    id: 4, guild_id: GUILD, user_id: '888888888888888888', roblox_username: 'AlreadyIn',
+    issue: 'error', tried: null, ticket_channel_id: TICKET_CHANNEL,
+    status: 'pending', claimed_by: null, decided_by: null, decision_reason: null,
+    submitted_at: new Date(), decided_at: null,
+  });
+  const alreadyMember = fakeMember({
+    id: '888888888888888888', username: 'alreadyin',
+    roleIds: [vt.VERIFIED_ROLE_ID, vt.UNVERIFIED_ROLE_ID],
+  });
+  const already = fakeInteraction({
+    isModalSubmit: () => true, customId: 'verifyticket:verify-submit:4',
+    user: { id: '222222222222222222', username: 'staff', tag: 'staff#0001' },
+    member: fakeMember({ id: '222222222222222222', username: 'staff', roleIds: [STAFF_ROLE] }),
+    guild: fakeGuild({ members: { '888888888888888888': alreadyMember } }),
+    fields: { getTextInputValue: () => 'Verified normally while ticket was open.' },
+  });
+  await vt.handle(already);
+  assert.strictEqual(state.tickets.find(t => t.id === 4).status, 'verified_manually');
+  assert.strictEqual(alreadyMember.grants.length, 0, 'no duplicate Verified grant');
+  assert.deepStrictEqual(alreadyMember.removals.map(r => r.roleId), [vt.UNVERIFIED_ROLE_ID]);
+  assert.ok(already.calls.edits[0].includes('already had the Verified role'));
 
   // Defaults: category + Staff Team role from repo config
   assert.strictEqual(vt.DEFAULT_TICKET_CATEGORY_ID, '1574459491330695351');
   assert.strictEqual(vt.DEFAULT_STAFF_ROLE_ID, '1180415723164668044');
   assert.strictEqual(vt.PANEL_CHANNEL_ID, '1422996048397336616');
+  assert.strictEqual(vt.VERIFIED_ROLE_ID, '1422995711359848602');
+  assert.strictEqual(vt.UNVERIFIED_ROLE_ID, '1584827835539787867');
+  assert.strictEqual(vt.PANEL_ACCENT, 0xea281b);
 
   console.log('verification-tickets smoke tests passed');
 }
