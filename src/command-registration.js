@@ -3,6 +3,7 @@ const { config } = require('./config');
 const db = require('./db');
 const { commands, staffRankingCommand, staffQuestCommands, staffSurveyCommands } = require('./commands');
 const crustTest = require('./crust-test');
+const crustMode = require('./crust-mode');
 
 async function backupGuildCommands(rest, route, guildId) {
   const current = await rest.get(route);
@@ -58,7 +59,7 @@ async function registerApplicationCommands() {
 
   if (config.staffGuildId) {
     const staffRoute = Routes.applicationGuildCommands(config.clientId, config.staffGuildId);
-    const staffCommands = [staffRankingCommand.toJSON(), crustTest.command.toJSON(), ...staffSurveyCommands.map(command => command.toJSON()), ...(config.staffQuestsEnabled ? staffQuestCommands.map(command => command.toJSON()) : [])];
+    const staffCommands = [staffRankingCommand.toJSON(), crustTest.command.toJSON(), crustMode.command.toJSON(), ...staffSurveyCommands.map(command => command.toJSON()), ...(config.staffQuestsEnabled ? staffQuestCommands.map(command => command.toJSON()) : [])];
     console.log('Registering Staff Server commands: ranking, Crust test, feedback survey' + (config.staffQuestsEnabled ? ', and Daily Staff Quests...' : ' (Staff Quests paused)...'));
     await rest.put(staffRoute, { body: staffCommands });
     console.log('Staff Server commands registered successfully.');
