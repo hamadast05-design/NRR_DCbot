@@ -8,9 +8,11 @@
 // unverified members can see, and the ticket channel explicitly allows the
 // applicant per-user (works without the Verified role).
 //
-// The bot does NOT grant the Verified role: staff verify members themselves
-// (Discord built-in manual verify), and the "Verified manually" verdict
-// records that staff attestation (who/when/reason). No Manage Roles needed.
+// The "Verified manually" verdict grants the Verified role on the staff
+// member's decision and records the attestation (who/when/reason). The bot
+// is Administrator at the top of the hierarchy in production; the grant is
+// still pre-checked (Manage Roles + hierarchy) so a future role reshuffle
+// fails loudly instead of silently.
 //
 // Never collect passwords, login codes, or ID documents here.
 
@@ -24,8 +26,10 @@ const db = require('./db');
 
 const PREFIX = 'verifyticket:';
 const VERIFIED_ROLE_ID = '1422995711359848602';
+const UNVERIFIED_ROLE_ID = '1584827835539787867';
 const DENIED_COOLDOWN_DAYS = 7;
 const PENDING_ACCENT = 0x5865f2;
+const PANEL_ACCENT = 0xea281b; // matches the original verification embed
 const ADMINISTRATOR = PermissionFlagsBits.Administrator;
 const SAFETY_LINE = 'Staff will never ask for your password or a login code. Never share them with anyone.';
 const DEFAULT_TICKET_CATEGORY_ID = '1574459491330695351';
@@ -95,18 +99,16 @@ function cooldownRemainingMs(latestDeniedAt, now = Date.now()) {
 }
 
 function panel() {
-  const container = new ContainerBuilder().setAccentColor(PENDING_ACCENT);
+  const container = new ContainerBuilder().setAccentColor(PANEL_ACCENT);
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🔐 Stuck verifying?'));
   container.addTextDisplayComponents(new TextDisplayBuilder().setContent([
     "If verification isn't working for you, code never arrives, account already linked, error messages, anything, open a ticket and our Staff Team will help you get sorted.",
     '',
-    "Before opening a ticket, please double-check you're using the correct Roblox account and that you've followed the verification steps above.",
-    '',
-    '**' + SAFETY_LINE + '**',
+    '-# *⚠ ' + SAFETY_LINE + '*',
   ].join('\n')));
   container.addSeparatorComponents(separator());
   container.addActionRowComponents(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(PREFIX + 'open').setLabel('🎫 Open a verification ticket').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(PREFIX + 'open').setLabel('🎫 Open a verification ticket').setStyle(ButtonStyle.Secondary),
   ));
   return container;
 }
@@ -420,17 +422,66 @@ async function finishVerdict(interaction, ticket, card, dmText) {
   }
 }
 
+// Returns null if the bot can grant `role`, else a staff-facing error.
+// Safety net only: in production the bot is Administrator at the top of
+// the hierarchy, so this passes; it exists so a future role reshuffle
+// fails loudly here instead of silently at the Discord API.
+function grantBlocker(guild, role) {
+  if (!role) return 'the Verified role could not be found in this server';
+  if (role.managed) return 'the Verified role is managed by an integration and cannot be granted by the bot';
+  const me = guild?.members?.me;
+  if (!me) return 'the bot member could not be resolved in this server';
+  if (!me.permissions?.has?.(PermissionFlagsBits.ManageRoles)) {
+    return 'the bot needs the Manage Roles permission to grant the Verified role';
+  }
+  const highest = me.roles?.highest;
+  if (!highest || role.position >= highest.position) {
+    return 'the Verified role sits at or above the bot\'s highest role (move the bot\'s role above it in Server Settings > Roles)';
+  }
+  return null;
+}
+
 async function manualVerify(interaction, ticket, reason) {
-  // Staff attestation only: the bot does not grant the Verified role.
-  // Staff verify the member themselves (Discord built-in manual verify);
-  // this records who attested, when, and why.
+  // Grant first, record second: if the grant cannot happen, the ticket
+  // stays pending and staff can fix the cause and click again.
   await interaction.deferReply({ ephemeral: true });
+  const member = await interaction.guild.members.fetch(ticket.user_id).catch(() => null);
+  if (!member) {
+    return interaction.editReply('❌ Could not grant the Verified role: the member could not be found (they may have left the server). The ticket is unchanged.');
+  }
+  const alreadyVerified = Boolean(member.roles?.cache?.has?.(VERIFIED_ROLE_ID));
+  if (!alreadyVerified) {
+    const role = interaction.guild.roles.cache?.get?.(VERIFIED_ROLE_ID)
+      || await interaction.guild.roles.fetch(VERIFIED_ROLE_ID).catch(() => null);
+    const blocker = grantBlocker(interaction.guild, role);
+    if (blocker) {
+      return interaction.editReply('❌ Could not grant the Verified role: ' + blocker + '. The ticket is unchanged, fix this and try again.');
+    }
+    try {
+      await member.roles.add(role, ('Manually verified via ticket #' + ticket.id
+        + ' by staff ' + interaction.user.id + ': ' + reason).slice(0, 512));
+    } catch (error) {
+      console.error('[VerificationTickets] Verified role grant failed:', error);
+      return interaction.editReply('❌ Discord rejected the Verified role grant (' + (error.message || 'unknown error') + '). The ticket is unchanged, fix this and try again.');
+    }
+  }
+  // Explicit Unverified cleanup (idempotent); the guildMemberUpdate
+  // handler in unverified-role.js would also catch the Verified gain,
+  // but the verdict should not depend on that event alone. A failure
+  // here does not undo the grant: log it and let the handler/backfill
+  // reconcile.
+  if (member.roles?.cache?.has?.(UNVERIFIED_ROLE_ID)) {
+    await member.roles.remove(UNVERIFIED_ROLE_ID, 'Manually verified via ticket #' + ticket.id)
+      .catch(error => console.error('[VerificationTickets] Unverified role removal failed:', error));
+  }
   const updated = await recordVerdict(interaction, ticket, 'verified_manually', reason);
   await finishVerdict(interaction, updated, verdictCard(updated, 'Verified Manually ✅', 0x57f287, [
-    '<@' + ticket.user_id + '>, a staff member has verified you. Welcome in!',
-    '-# Attested by <@' + interaction.user.id + '>. Note: ' + sanitizeText(reason),
-  ]), 'A staff member has verified you in Nations Roleplay: Remastered. Welcome in!');
-  return interaction.editReply('Recorded as verified manually (staff attestation audit-logged). No role was granted by the bot.');
+    '<@' + ticket.user_id + '>, a staff member has verified you and the Verified role has been granted. Welcome in!',
+    '-# Decided by <@' + interaction.user.id + '>. Note: ' + sanitizeText(reason),
+  ]), 'A staff member has verified you in Nations Roleplay: Remastered and the Verified role has been granted. Welcome in!');
+  return interaction.editReply(alreadyVerified
+    ? 'Member already had the Verified role; ticket recorded as verified manually (audit-logged).'
+    : 'Verified role granted and ticket recorded as verified manually (audit-logged).');
 }
 
 async function handle(interaction) {
@@ -561,7 +612,7 @@ function handles(interaction) {
 module.exports = {
   commands, migrate, handle, handles,
   // Exported for smoke tests.
-  PREFIX, VERIFIED_ROLE_ID, DENIED_COOLDOWN_DAYS, SAFETY_LINE,
+  PREFIX, VERIFIED_ROLE_ID, UNVERIFIED_ROLE_ID, PANEL_ACCENT, DENIED_COOLDOWN_DAYS, SAFETY_LINE,
   DEFAULT_TICKET_CATEGORY_ID, DEFAULT_STAFF_ROLE_ID, PANEL_CHANNEL_ID,
   panel, ticketModal, verdictModal, ticketControls,
   isVerifiedMember, hasVerifiedRole, isStaff, validateSubmission, cooldownRemainingMs, channelNameFor,
