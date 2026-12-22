@@ -32,10 +32,10 @@ const staffSurvey = require('./staff-survey');
 const nr3Broadcast = require('./nr3-broadcast');
 const creatorProgram = require('./creator-program');
 const creatorApplications = require('./creator-applications');
-const unverifiedRole = require('./unverified-role');
 const snowballSystem = require('./snowball');
 const inviteLogger = require('./invite-logger');
 const { registerApplicationCommands } = require('./command-registration');
+const unverifiedRole = require('./unverified-role');
 
 validate();
 
@@ -66,8 +66,8 @@ client.once(Events.ClientReady, async readyClient => {
     await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
-    await unverifiedRole.migrate();
     await crustStaffPoints.migrate();
+    await unverifiedRole.migrate();
     if (config.staffQuestsEnabled) {
       crustStaffPoints.startRetryWorker();
       await staffQuests.initialize(readyClient);
