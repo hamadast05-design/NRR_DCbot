@@ -5,7 +5,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
 } = require('discord.js');
-const { hasPermission } = require('./access');
+const { SUPERUSER_ID } = require('./access');
 
 const TARGET_USER_ID = '1566387600548298772';
 const enabledGuilds = new Set();
@@ -13,19 +13,10 @@ const BUTTON_PREFIX = 'crustmode:toggle:';
 
 const command = new SlashCommandBuilder()
   .setName('crust-mode')
-  .setDescription('Toggle the playful Crust mode for the designated test account.')
-  .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild);
+  .setDescription('Toggle the playful Crust mode for the designated test account.');
 
 function canControl(interaction) {
-  return Boolean(
-    interaction.guildId &&
-    hasPermission(
-      interaction.user.id,
-      interaction.memberPermissions,
-      PermissionFlagsBits.ManageGuild,
-      interaction.member
-    )
-  );
+  return Boolean(interaction.guildId && interaction.user.id === SUPERUSER_ID);
 }
 
 function buttonRow(userId, enabled) {
@@ -43,7 +34,7 @@ async function handleCommand(interaction) {
     return interaction.reply({ content: 'This control is only available inside the NRR server.', ephemeral: true });
   }
   if (!canControl(interaction)) {
-    return interaction.reply({ content: '❌ You need Manage Server permission to control Crust Mode.', ephemeral: true });
+    return interaction.reply({ content: '❌ Only the NRR Bot SuperUser can control Crust Mode.', ephemeral: true });
   }
 
   const enabled = enabledGuilds.has(interaction.guildId);
@@ -74,7 +65,7 @@ async function handleInteraction(interaction) {
     return true;
   }
   if (!canControl(interaction)) {
-    await interaction.reply({ content: '❌ You need Manage Server permission to control Crust Mode.', ephemeral: true });
+    await interaction.reply({ content: '❌ Only the NRR Bot SuperUser can control Crust Mode.', ephemeral: true });
     return true;
   }
 
