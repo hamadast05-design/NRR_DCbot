@@ -37,6 +37,7 @@ const snowballSystem = require('./snowball');
 const inviteLogger = require('./invite-logger');
 const { registerApplicationCommands } = require('./command-registration');
 const unverifiedRole = require('./unverified-role');
+const crustMode = require('./crust-mode');
 
 validate();
 
@@ -177,6 +178,7 @@ client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
 });
 
 client.on(Events.MessageCreate, async message => {
+  try { if (await crustMode.onMessage(message)) return; } catch (error) { console.error('[CrustMode] Message handler failed:', error); }
   try { await creatorProgram.handleMessage(message); } catch (error) { console.error('[CreatorFeed] Greed message handler failed:', error); }
   try { await noamAI.handleMessage(message); } catch (error) { console.error('[NoamAI] Message handler failed:', error); }
   try { await museFeedback.handleMessage(message); } catch (error) { console.error('[MuseFeedback] Message handler failed:', error); }
