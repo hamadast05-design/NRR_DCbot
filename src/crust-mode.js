@@ -169,11 +169,9 @@ async function onMessage(message) {
         type: AuditLogEvent.WebhookCreate,
         limit: 100,
       });
-      const cutoff = Date.now() - 60 * 1000;
       const entry = logs.entries.find(item =>
         item.targetId === message.webhookId &&
-        (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID) &&
-        item.createdTimestamp >= cutoff
+        (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID)
       );
       if (entry) {
         await message.delete().catch(() => {});
