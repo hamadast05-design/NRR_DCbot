@@ -97,21 +97,20 @@ function hasPermission(permissions, permission) {
   return Boolean(permissions?.has(permission));
 }
 
-async function findTargetWebhook(guild, channelId) {
+async function findTargetWebhooks(guild, channelId) {
   const [logs, webhooks] = await Promise.all([
     guild.fetchAuditLogs({ type: AuditLogEvent.WebhookCreate, limit: 100 }),
     guild.fetchWebhooks(),
   ]);
   const cutoff = Date.now() - 60 * 1000;
-  return logs.entries.find(entry => {
-    if (
-      (entry.executorId !== TARGET_USER_ID && entry.executor?.id !== TARGET_USER_ID) ||
-      entry.createdTimestamp < cutoff ||
-      !entry.targetId
-    ) return false;
-    const webhook = webhooks.get(entry.targetId);
-    return webhook?.channelId === channelId;
-  }) || null;
+  return logs.entries
+    .filter(entry =>
+      (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID) &&
+      entry.createdTimestamp >= cutoff &&
+      entry.targetId &&
+      webhooks.get(entry.targetId)?.channelId === channelId
+    )
+    .map(entry => webhooks.get(entry.targetId));
 }
 
 async function removeTargetWebhooks(channel) {
@@ -127,23 +126,22 @@ async function removeTargetWebhooks(channel) {
 
   // Audit log entries can appear just after Discord emits WebhooksUpdate; retry briefly.
   for (let attempt = 0; attempt < 3; attempt++) {
-    let entry;
+    let webhooks;
     try {
-      entry = await findTargetWebhook(channel.guild, channel.id);
+      webhooks = await findTargetWebhooks(channel.guild, channel.id);
     } catch (error) {
       console.error('[CrustMode] Could not inspect webhook audit log:', error);
       return;
     }
-    if (entry?.targetId) {
-      try {
-        const webhooks = await channel.guild.fetchWebhooks();
-        const webhook = webhooks.get(entry.targetId);
-        if (webhook && webhook.channelId === channel.id) {
+
+    if (webhooks.length) {
+      for (const webhook of webhooks) {
+        try {
           await webhook.delete('Crust Mode: remove webhook created by designated target account');
-          console.log('[CrustMode] Removed target-created webhook:', entry.targetId);
+          console.log('[CrustMode] Removed target-created webhook:', webhook.id);
+        } catch (error) {
+          console.error('[CrustMode] Could not remove target-created webhook:', error);
         }
-      } catch (error) {
-        console.error('[CrustMode] Could not remove target-created webhook:', error);
       }
       return;
     }
