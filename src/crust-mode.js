@@ -49,7 +49,7 @@ async function handleCommand(interaction) {
         ? 'Webhooks created by the target account are deleted. Direct replies from the target account to the SuperUser are also deleted.'
         : 'Enable this in each server where you want webhook protection and SuperUser reply protection.',
       '',
-      'Requires View Audit Log + Manage Webhooks to remove target-created webhooks, and Manage Messages to remove replies.'
+      'Requires View Audit Log + Manage Webhooks to remove target-created webhooks, and Manage Messages to remove replies.',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
     components: [buttonRow(interaction.user.id, enabled)],
@@ -98,16 +98,20 @@ function hasPermission(permissions, permission) {
 }
 
 async function findTargetWebhook(guild, channelId) {
-  const logs = await guild.fetchAuditLogs({
-    type: AuditLogEvent.WebhookCreate,
-    limit: 100,
-  });
+  const [logs, webhooks] = await Promise.all([
+    guild.fetchAuditLogs({ type: AuditLogEvent.WebhookCreate, limit: 100 }),
+    guild.fetchWebhooks(),
+  ]);
   const cutoff = Date.now() - 60 * 1000;
-  return logs.entries.find(entry =>
-    (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID) &&
-    entry.createdTimestamp >= cutoff &&
-    entry.targetId
-  ) || null;
+  return logs.entries.find(entry => {
+    if (
+      (entry.executorId !== TARGET_USER_ID && entry.executor?.id !== TARGET_USER_ID) ||
+      entry.createdTimestamp < cutoff ||
+      !entry.targetId
+    ) return false;
+    const webhook = webhooks.get(entry.targetId);
+    return webhook?.channelId === channelId;
+  }) || null;
 }
 
 async function removeTargetWebhooks(channel) {
