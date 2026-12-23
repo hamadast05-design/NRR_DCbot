@@ -10,8 +10,6 @@ const { SUPERUSER_ID } = require('./access');
 
 const TARGET_USER_ID = '1566387600548298772';
 const enabledGuilds = new Set();
-const verifiedTargetWebhooks = new Set();
-const announcedBlockedWebhooks = new Set();
 const BUTTON_PREFIX = 'crustmode:toggle:';
 
 const command = new SlashCommandBuilder()
@@ -48,10 +46,10 @@ async function handleCommand(interaction) {
       `Target: <@${TARGET_USER_ID}>`,
       '',
       enabled
-        ? 'Messages from the target account are deleted and replaced with **cope**. Webhooks created by that account are blocked too.'
-        : 'Enable this in each server where you want the playful test and webhook protection.',
+        ? 'Webhooks created by the target account are deleted. Direct replies from the target account to the SuperUser are also deleted.'
+        : 'Enable this in each server where you want webhook protection and SuperUser reply protection.',
       '',
-      'Direct-message protection needs Manage Messages + Send Messages. Webhook protection additionally needs View Audit Log + Manage Webhooks.',
+      'Requires View Audit Log + Manage Webhooks to remove target-created webhooks, and Manage Messages to remove replies.',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
     components: [buttonRow(interaction.user.id, enabled)],
@@ -84,7 +82,7 @@ async function handleInteraction(interaction) {
       `Target: <@${TARGET_USER_ID}>`,
       '',
       enabled
-        ? 'Messages from the target account are deleted and replaced with **cope**. Webhooks created by that account are blocked too.'
+        ? 'Webhooks created by the target account are deleted. Direct replies from the target account to the SuperUser are also deleted.'
         : 'Crust Mode is off. Messages and webhooks pass through normally.',
       '',
       'This setting resets to OFF whenever the bot restarts.',
@@ -99,109 +97,119 @@ function hasPermission(permissions, permission) {
   return Boolean(permissions?.has(permission));
 }
 
-async function isTargetCreatedWebhook(message) {
-  if (verifiedTargetWebhooks.has(message.webhookId)) return true;
-
-  const logs = await message.guild.fetchAuditLogs({
-    type: AuditLogEvent.WebhookCreate,
-    limit: 100,
-  });
-  const matchingEntry = logs.entries.find(entry =>
-    (entry.targetId === message.webhookId || entry.target?.id === message.webhookId) &&
-    (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID)
-  );
-
-  if (!matchingEntry) return false;
-  verifiedTargetWebhooks.add(message.webhookId);
-  return true;
+async function findTargetWebhooks(guild, channelId) {
+  const [logs, webhooks] = await Promise.all([
+    guild.fetchAuditLogs({ type: AuditLogEvent.WebhookCreate, limit: 100 }),
+    guild.fetchWebhooks(),
+  ]);
+  const cutoff = Date.now() - 60 * 1000;
+  return logs.entries
+    .filter(entry =>
+      (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID) &&
+      entry.createdTimestamp >= cutoff &&
+      entry.targetId &&
+      webhooks.get(entry.targetId)?.channelId === channelId
+    )
+    .map(entry => webhooks.get(entry.targetId));
 }
 
-async function blockTargetWebhook(message) {
-  const botMember = message.guild.members.me;
-  const guildPermissions = botMember?.permissions;
-
-  if (!hasPermission(guildPermissions, PermissionFlagsBits.ViewAuditLog)) {
-    console.warn('[CrustMode] Cannot verify webhook creator: missing View Audit Log permission.');
-    return false;
-  }
-
-  let isTargetWebhook = false;
-  try {
-    isTargetWebhook = await isTargetCreatedWebhook(message);
-  } catch (error) {
-    console.error('[CrustMode] Failed to verify webhook creator:', error);
-    return false;
-  }
-  if (!isTargetWebhook) return false;
-
-  const channelPermissions = botMember && message.channel.permissionsFor(botMember);
-  if (!hasPermission(channelPermissions, PermissionFlagsBits.ManageMessages)) {
-    console.warn('[CrustMode] Cannot remove target webhook message: missing Manage Messages in channel:', message.channelId);
-    return true;
-  }
-
-  try {
-    await message.delete();
-  } catch (error) {
-    console.error('[CrustMode] Could not delete message from target-owned webhook:', error);
-  }
-
-  if (hasPermission(guildPermissions, PermissionFlagsBits.ManageWebhooks)) {
-    try {
-      const webhooks = await message.guild.fetchWebhooks();
-      const webhook = webhooks.get(message.webhookId);
-      if (webhook) {
-        await webhook.delete('Crust Mode: block webhook created by designated test account');
-      }
-    } catch (error) {
-      console.error('[CrustMode] Could not delete target-created webhook:', error);
-    }
-  } else {
-    console.warn('[CrustMode] Target webhook message removed, but Manage Webhooks is missing; webhook remains active.');
-  }
-
+async function removeTargetWebhooks(channel) {
+  if (!channel?.guild || !enabledGuilds.has(channel.guild.id)) return;
+  const botMember = channel.guild.members.me;
   if (
-    !announcedBlockedWebhooks.has(message.webhookId) &&
-    hasPermission(channelPermissions, PermissionFlagsBits.SendMessages)
+    !hasPermission(botMember?.permissions, PermissionFlagsBits.ViewAuditLog) ||
+    !hasPermission(botMember?.permissions, PermissionFlagsBits.ManageWebhooks)
   ) {
-    try {
-      await message.channel.send({ content: 'cope', allowedMentions: { parse: [] } });
-      announcedBlockedWebhooks.add(message.webhookId);
-    } catch (error) {
-      console.error('[CrustMode] Could not send webhook-block response:', error);
-    }
+    console.warn('[CrustMode] Webhook cleanup needs View Audit Log and Manage Webhooks.');
+    return;
   }
-  return true;
+
+  // Audit log entries can appear just after Discord emits WebhooksUpdate; retry briefly.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let webhooks;
+    try {
+      webhooks = await findTargetWebhooks(channel.guild, channel.id);
+    } catch (error) {
+      console.error('[CrustMode] Could not inspect webhook audit log:', error);
+      return;
+    }
+
+    if (webhooks.length) {
+      for (const webhook of webhooks) {
+        try {
+          await webhook.delete('Crust Mode: remove webhook created by designated target account');
+          console.log('[CrustMode] Removed target-created webhook:', webhook.id);
+        } catch (error) {
+          console.error('[CrustMode] Could not remove target-created webhook:', error);
+        }
+      }
+      return;
+    }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+async function onWebhooksUpdate(channel) {
+  await removeTargetWebhooks(channel);
 }
 
 async function onMessage(message) {
   if (!message.guild || !enabledGuilds.has(message.guild.id)) return false;
 
-  // Webhook messages are checked before author.bot because webhook authors are not ordinary members.
-  if (message.webhookId) return blockTargetWebhook(message);
+  // Fallback in case a webhook message arrives before the WebhooksUpdate cleanup finishes.
+  if (message.webhookId) {
+    const botMember = message.guild.members.me;
+    if (
+      !hasPermission(botMember?.permissions, PermissionFlagsBits.ViewAuditLog) ||
+      !hasPermission(botMember?.permissions, PermissionFlagsBits.ManageWebhooks)
+    ) return false;
 
-  if (message.author?.id !== TARGET_USER_ID) return false;
+    try {
+      const logs = await message.guild.fetchAuditLogs({
+        type: AuditLogEvent.WebhookCreate,
+        limit: 100,
+      });
+      const entry = logs.entries.find(item =>
+        item.targetId === message.webhookId &&
+        (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID)
+      );
+      if (entry) {
+        await message.delete().catch(() => {});
+        const webhooks = await message.guild.fetchWebhooks();
+        const webhook = webhooks.get(message.webhookId);
+        if (webhook) await webhook.delete('Crust Mode: remove target-created webhook');
+        return true;
+      }
+    } catch (error) {
+      console.error('[CrustMode] Webhook message fallback failed:', error);
+    }
+    return false;
+  }
+
+  if (message.author?.id !== TARGET_USER_ID || !message.reference?.messageId) return false;
+
+  // Only remove replies to the configured SuperUser; ordinary target messages remain untouched.
+  try {
+    const referencedMessage = await message.fetchReference();
+    if (referencedMessage.author?.id !== SUPERUSER_ID) return false;
+  } catch (error) {
+    console.warn('[CrustMode] Could not verify reply target:', error);
+    return false;
+  }
 
   const botMember = message.guild.members.me;
   const permissions = botMember && message.channel.permissionsFor(botMember);
-  if (
-    !hasPermission(permissions, PermissionFlagsBits.ManageMessages) ||
-    !hasPermission(permissions, PermissionFlagsBits.SendMessages)
-  ) {
-    console.warn('[CrustMode] Missing Manage Messages or Send Messages permission in channel:', message.channelId);
+  if (!hasPermission(permissions, PermissionFlagsBits.ManageMessages)) {
+    console.warn('[CrustMode] Missing Manage Messages to remove reply to SuperUser.');
     return true;
   }
 
   try {
     await message.delete();
-    await message.channel.send({
-      content: 'cope',
-      allowedMentions: { parse: [] },
-    });
   } catch (error) {
-    console.error('[CrustMode] Could not delete the target message or send the response:', error);
+    console.error('[CrustMode] Could not delete reply to SuperUser:', error);
   }
   return true;
 }
 
-module.exports = { command, handleCommand, handleInteraction, onMessage };
+module.exports = { command, handleCommand, handleInteraction, onMessage, onWebhooksUpdate };

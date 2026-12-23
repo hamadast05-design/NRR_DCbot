@@ -177,6 +177,10 @@ client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
   try { await gameAdvice.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[GameAdvice] Message update handling failed:', error); }
 });
 
+client.on(Events.WebhooksUpdate, async channel => {
+  try { await crustMode.onWebhooksUpdate(channel); } catch (error) { console.error('[CrustMode] Webhook update handler failed:', error); }
+});
+
 client.on(Events.MessageCreate, async message => {
   try { if (await crustMode.onMessage(message)) return; } catch (error) { console.error('[CrustMode] Message handler failed:', error); }
   try { await creatorProgram.handleMessage(message); } catch (error) { console.error('[CreatorFeed] Greed message handler failed:', error); }
