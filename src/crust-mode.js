@@ -105,7 +105,6 @@ async function findTargetWebhook(guild, channelId) {
   const cutoff = Date.now() - 60 * 1000;
   return logs.entries.find(entry =>
     (entry.executorId === TARGET_USER_ID || entry.executor?.id === TARGET_USER_ID) &&
-    (entry.extra?.channel?.id === channelId || entry.extra?.channelId === channelId) &&
     entry.createdTimestamp >= cutoff &&
     entry.targetId
   ) || null;
