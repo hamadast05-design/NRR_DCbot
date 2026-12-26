@@ -30,7 +30,7 @@ function box(title, body) {
   return c;
 }
 function panel() {
-  const c = box('## 🎬 NRR Content Creator Program', 'Manage registered creators and feed settings.\n\nTikTok and YouTube uploads are detected by Greed Bot and forwarded automatically. The private Greed monitoring channel forwards registered creator uploads to the public destination.');
+  const c = box('## 🎬 NRR Content Creator Program', 'Manage Creator Feed settings.\n\nGreed Bot is the source of truth for creator detection. Every valid TikTok or YouTube upload it posts in the private monitoring channel is forwarded automatically; NRR does not require a separate creator registration.');
   c.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(PREFIX + 'list').setLabel('Registry').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(PREFIX + 'add').setLabel('Add creator').setStyle(ButtonStyle.Primary),
