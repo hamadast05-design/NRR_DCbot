@@ -186,8 +186,14 @@ async function handleMessage(message) {
   if (!message?.guildId || message.channelId !== MONITOR_CHANNEL_ID || message.author?.id !== GREED_BOT_ID) return false;
   const video = parseGreedMessage(message);
   if (!video) { console.warn('[CreatorFeed] Unrecognized Greed upload message:', message.id); return true; }
-  const creator = await findRegisteredCreator(message.guildId, video);
-  if (!creator) { console.info('[CreatorFeed] Unregistered/inactive creator ignored:', video.platform, video.creatorName || video.videoId); return true; }
+  // Greed's dashboard owns creator monitoring. Do not gate forwarding on NRR's legacy creator registry.
+  const profileHandle = video.profileUrl?.match(/tiktok\.com\/@([^/?#]+)/i)?.[1]
+    || video.profileUrl?.match(/youtube\.com\/@([^/?#]+)/i)?.[1]
+    || null;
+  const creator = {
+    creator_name: video.creatorName || (profileHandle ? '@' + profileHandle : video.platform === 'tiktok' ? 'TikTok Creator' : 'YouTube Creator'),
+    handle: video.profileUrl || profileHandle || video.videoId,
+  };
   const key = message.guildId + ':' + video.platform + ':' + video.videoId;
   if (processing.has(key)) return true;
   processing.add(key);
