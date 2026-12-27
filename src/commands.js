@@ -9,6 +9,7 @@ const {
 const db = require('./db');
 const { config } = require('./config');
 const eventSystem = require('./event');
+const giveawaySystem = require('./giveaways');
 const qotdSystem = require('./qotd');
 const newsSystem = require('./news');
 const wordkillSystem = require('./wordkill');
@@ -54,6 +55,7 @@ const staffRankingCommand = new SlashCommandBuilder()
     .addChoices({ name: 'Messages', value: 'messages' }, { name: 'Punishments', value: 'punishments' }));
 
 const commands = [
+  giveawaySystem.command,
   crustMode.command,
   ...inviteLogger.commands,
   ...museFeedback.commands,
@@ -546,6 +548,7 @@ async function handleSay(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (await giveawaySystem.handleInteraction(interaction)) return;
   if (await crustMode.handleInteraction(interaction)) return;
   if (interaction.isButton() && interaction.customId.startsWith('christmas_tree:')) return christmasTreeSystem.handleButton(interaction);
   if (interaction.isButton() && interaction.customId.startsWith('snowball:')) return snowballSystem.handleButton(interaction);

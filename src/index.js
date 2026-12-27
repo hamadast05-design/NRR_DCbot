@@ -1,6 +1,8 @@
 const { Client, GatewayIntentBits, Events, PermissionFlagsBits, ActivityType } = require('discord.js');
 const { config, validate } = require('./config');
 const db = require('./db');
+const giveawayDatabase = require('./giveaways/database');
+const giveawaySystem = require('./giveaways');
 const { handleInteraction, handlePrefixMute } = require('./commands');
 const gamePanel = require('./game-panel');
 const { handlePrefixRoleCommands } = require('./hoster-role-commands');
@@ -65,6 +67,8 @@ client.once(Events.ClientReady, async readyClient => {
   try {
     await registerApplicationCommands();
     await db.migrate();
+    await giveawayDatabase.ensureSchema();
+    giveawaySystem.startScheduler(readyClient);
     await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
@@ -202,7 +206,7 @@ client.on(Events.MessageCreate, async message => {
     else if (/^!set_qotd_channel\s+/i.test(raw)) { try { await qotdSystem.setChannel(message, raw.split(/\s+/)[1]); } catch (error) { console.error('QOTD channel setup failed:', error); await message.reply('❌ I could not update the QOTD channel.'); } }
     else if (/^!sendvchub$/i.test(raw)) {
       if (!hasPermission(message.author.id, message.member?.permissions, PermissionFlagsBits.ManageGuild, message.member)) {
-        await message.reply({ content: '❌ You need Manage Server permission to send the VoiceHub panel.', allowedMentions: { parse: [] } });
+        await message.reply({ content: '❌ You need the Manage Server permission to send the VoiceHub panel.', allowedMentions: { parse: [] } });
       } else {
         try {
           await voiceHub.sendPanel(client);
