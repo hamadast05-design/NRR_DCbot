@@ -213,7 +213,7 @@ async function handleEntry(interaction, giveawayId) {
 
 async function endGiveaway(client, id, force = false) {
   const claimed = await db.claimEnding(id, force);
-  const giveaway = claimed || await db.getEndingGiveaway(id);
+  const giveaway = claimed || await db.claimStaleEnding(id);
   if (!giveaway) return false;
   try {
     const entries = await db.getEntries(id);
