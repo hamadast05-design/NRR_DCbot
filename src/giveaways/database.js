@@ -23,8 +23,11 @@ async function ensureSchema() {
       created_by TEXT NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       started_at TIMESTAMPTZ,
-      ended_at TIMESTAMPTZ
+      ended_at TIMESTAMPTZ,
+      ending_started_at TIMESTAMPTZ
     );
+
+    ALTER TABLE nrr_giveaways ADD COLUMN IF NOT EXISTS ending_started_at TIMESTAMPTZ;
 
     CREATE INDEX IF NOT EXISTS idx_nrr_giveaways_guild_status
       ON nrr_giveaways(guild_id, status, ends_at);
@@ -128,11 +131,14 @@ async function removeEntry(giveawayId, userId) {
   return result.rowCount > 0;
 }
 
-async function getEndingGiveaway(id) {
-  const result = await db.query(
-    "SELECT * FROM nrr_giveaways WHERE id = $1 AND status = 'ending'",
-    [id]
-  );
+async function claimStaleEnding(id) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways
+    SET ending_started_at = NOW()
+    WHERE id = $1 AND status = 'ending'
+      AND (ending_started_at IS NULL OR ending_started_at <= NOW() - INTERVAL '2 minutes')
+    RETURNING *
+  `, [id]);
   return result.rows[0] || null;
 }
 
@@ -149,7 +155,7 @@ async function getEntries(giveawayId) {
 async function claimEnding(id, force = false) {
   const result = await db.query(`
     UPDATE nrr_giveaways
-    SET status = 'ending'
+    SET status = 'ending', ending_started_at = NOW()
     WHERE id = $1 AND status = 'active'
       AND ($2::boolean = TRUE OR ends_at <= NOW())
     RETURNING *
@@ -200,7 +206,7 @@ module.exports = {
   addEntry,
   removeEntry,
   getEntries,
-  getEndingGiveaway,
+  claimStaleEnding,
   claimEnding,
   completeGiveaway,
   cancelGiveaway,
