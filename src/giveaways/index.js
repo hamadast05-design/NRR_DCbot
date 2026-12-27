@@ -124,8 +124,11 @@ async function openCreateModal(interaction) {
       .setCustomId('duration').setLabel('Duration').setStyle(TextInputStyle.Short)
       .setPlaceholder('e.g. 30m, 6h, 2d').setMaxLength(20).setRequired(true)),
     new ActionRowBuilder().addComponents(new TextInputBuilder()
-      .setCustomId('winners').setLabel('Number of winners').setStyle(TextInputStyle.Short)
+       .setCustomId('winners').setLabel('Number of winners').setStyle(TextInputStyle.Short)
       .setPlaceholder('1').setMaxLength(3).setValue('1').setRequired(true)),
+    new ActionRowBuilder().addComponents(new TextInputBuilder()
+      .setCustomId('entry_mode').setLabel('Entry mode: weighted or unique').setStyle(TextInputStyle.Short)
+      .setPlaceholder('weighted or unique').setMaxLength(10).setValue('weighted').setRequired(true)),
   );
   return interaction.showModal(modal);
 }
@@ -155,9 +158,10 @@ async function createFromModal(interaction) {
   const prize = interaction.fields.getTextInputValue('prize').trim();
   const durationText = interaction.fields.getTextInputValue('duration').trim();
   const winnersText = interaction.fields.getTextInputValue('winners').trim();
+  const entryMode = interaction.fields.getTextInputValue('entry_mode').trim().toLowerCase();
   const winnerCount = Number(winnersText);
-  if (!prize || !Number.isInteger(winnerCount) || winnerCount < 1 || winnerCount > 100) {
-    return interaction.reply({ content: '❌ Enter a prize and a whole-number winner count between 1 and 100.', ephemeral: true });
+  if (!prize || !Number.isInteger(winnerCount) || winnerCount < 1 || winnerCount > 100 || !['weighted', 'unique'].includes(entryMode)) {
+    return interaction.reply({ content: '❌ Enter a prize, a whole-number winner count between 1 and 100, and an entry mode of weighted or unique.', ephemeral: true });
   }
   let endsAt;
   try { endsAt = engine.parseDuration(durationText); }
@@ -179,7 +183,7 @@ async function createFromModal(interaction) {
       prize,
       winnerCount,
       endsAt,
-      entryMode: 'weighted',
+      entryMode,
       createdBy: interaction.user.id,
       settings: { announcementTemplate: null, winnerDmTemplate: null, endingTemplate: null },
     });
@@ -209,21 +213,22 @@ async function handleEntry(interaction, giveawayId) {
 
 async function endGiveaway(client, id, force = false) {
   const claimed = await db.claimEnding(id, force);
-  if (!claimed) return false;
+  const giveaway = claimed || await db.getEndingGiveaway(id);
+  if (!giveaway) return false;
   try {
     const entries = await db.getEntries(id);
-    const winnerIds = engine.chooseWinners(entries, claimed.winner_count, claimed.entry_mode);
+    const winnerIds = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode);
     const completed = await db.completeGiveaway(id, winnerIds);
     if (!completed) return false;
 
-    const channel = await client.channels.fetch(claimed.channel_id).catch(() => null);
-    const message = await channel?.messages.fetch(claimed.message_id).catch(() => null);
+    const channel = await client.channels.fetch(giveaway.channel_id).catch(() => null);
+    const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
     const winnerText = winnerIds.length ? winnerIds.map(userId => '<@' + userId + '>').join(', ') : 'No eligible entries';
     const endedPanel = new ContainerBuilder().setAccentColor(0x3c3c3d)
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
       .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-        '**Prize**\n# ' + claimed.prize +
+        '**Prize**\n# ' + giveaway.prize +
         '\n\n**Winner(s):** ' + winnerText +
         '\n**Participants:** ' + entries.length
       ))
@@ -231,9 +236,9 @@ async function endGiveaway(client, id, force = false) {
     if (message) await message.edit({ components: [endedPanel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } }).catch(error => console.error('[Giveaways] Public result edit failed:', error));
     for (const userId of winnerIds) {
       const user = await client.users.fetch(userId).catch(() => null);
-      if (user) await user.send('🎉 Congratulations! You won **' + claimed.prize + '** in an NRR giveaway.').catch(() => {});
+      if (user) await user.send('🎉 Congratulations! You won **' + giveaway.prize + '** in an NRR giveaway.').catch(() => {});
     }
-    await db.recordAudit(id, claimed.guild_id, null, 'ended', { winnerIds, participantCount: entries.length });
+    await db.recordAudit(id, giveaway.guild_id, null, 'ended', { winnerIds, participantCount: entries.length });
     return true;
   } catch (error) {
     console.error('[Giveaways] Ending failed for #' + id + ':', error);
@@ -243,7 +248,7 @@ async function endGiveaway(client, id, force = false) {
 
 async function finishDueGiveaways(client) {
   const due = await db.query(
-    "SELECT id FROM nrr_giveaways WHERE status = 'active' AND ends_at <= NOW() ORDER BY ends_at ASC LIMIT 25"
+    "SELECT id FROM nrr_giveaways WHERE (status = 'active' AND ends_at <= NOW()) OR status = 'ending' ORDER BY ends_at ASC LIMIT 25"
   );
   for (const row of due.rows) await endGiveaway(client, row.id, false).catch(error => console.error('[Giveaways] Scheduled ending failed:', error));
 }
