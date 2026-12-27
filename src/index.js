@@ -2,6 +2,7 @@ const { Client, GatewayIntentBits, Events, PermissionFlagsBits, ActivityType } =
 const { config, validate } = require('./config');
 const db = require('./db');
 const giveawayDatabase = require('./giveaways/database');
+const giveawaySystem = require('./giveaways');
 const { handleInteraction, handlePrefixMute } = require('./commands');
 const gamePanel = require('./game-panel');
 const { handlePrefixRoleCommands } = require('./hoster-role-commands');
@@ -67,6 +68,7 @@ client.once(Events.ClientReady, async readyClient => {
     await registerApplicationCommands();
     await db.migrate();
     await giveawayDatabase.ensureSchema();
+    giveawaySystem.startScheduler(readyClient);
     await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
