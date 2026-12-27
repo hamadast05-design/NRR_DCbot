@@ -128,6 +128,14 @@ async function removeEntry(giveawayId, userId) {
   return result.rowCount > 0;
 }
 
+async function getEndingGiveaway(id) {
+  const result = await db.query(
+    "SELECT * FROM nrr_giveaways WHERE id = $1 AND status = 'ending'",
+    [id]
+  );
+  return result.rows[0] || null;
+}
+
 async function getEntries(giveawayId) {
   const result = await db.query(`
     SELECT user_id, entry_count, joined_at
@@ -192,6 +200,7 @@ module.exports = {
   addEntry,
   removeEntry,
   getEntries,
+  getEndingGiveaway,
   claimEnding,
   completeGiveaway,
   cancelGiveaway,
