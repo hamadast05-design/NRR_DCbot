@@ -453,9 +453,12 @@ async function openSettingModal(interaction, id, key) {
   }
   const modal = new ModalBuilder().setCustomId(PREFIX + 'setting_submit:' + id + ':' + key)
     .setTitle(('Edit ' + definition.label).slice(0, 45));
+  const placeholders = key === 'announcementTemplate' ? 'Placeholders: {prize}, {host}, {winners}, {ends}'
+    : key === 'winnerDmTemplate' ? 'Placeholders: {prize}, {winner}' : '';
   const input = new TextInputBuilder().setCustomId('value').setLabel(definition.label.slice(0, 45))
     .setStyle(definition.max > 100 ? TextInputStyle.Paragraph : TextInputStyle.Short)
     .setMaxLength(definition.max).setRequired(!['announcementTemplate','winnerDmTemplate','requiredRoles','winnerRoleIds','imageUrl'].includes(key));
+  if (placeholders) input.setPlaceholder(placeholders);
   const currentValue = settingValue(giveaway, key).slice(0, definition.max);
   if (currentValue) input.setValue(currentValue);
   modal.addComponents(new ActionRowBuilder().addComponents(input));
@@ -534,7 +537,7 @@ async function showSettingMenu(interaction, id) {
   if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
   const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⚙️ Edit Giveaway #' + id))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Each control opens its own focused editor.'));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Role fields accept comma-separated IDs; message templates support the placeholders shown in their editor.'));
   const keys = ['prize','winner_count','duration','entry_mode','channel_id','host_id','requiredRoles','requiredBoosts','dailyMessages','extraEntries','winnerRoleIds','announcementTemplate','winnerDmTemplate','imageUrl','color'];
   const labels = ['Prize','Winners','Duration','Entry mode','Channel','Host','Required roles','Server boosts','Daily messages','Extra entries','Winner roles','Create message','Winner DM','Image URL','Color'];
   for (let i=0;i<keys.length;i+=5) {
