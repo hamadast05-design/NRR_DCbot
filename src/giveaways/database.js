@@ -184,7 +184,8 @@ async function setPendingWinners(id, winnerIds) {
 
 async function completeGiveaway(id, winnerIds) {
   const result = await db.query(`
-    UPDATE nrr_giveaways SET status = 'ended', winners = $2::jsonb, ended_at = NOW()
+    UPDATE nrr_giveaways SET status = 'ended', winners = $2::jsonb, ended_at = NOW(),
+      settings = COALESCE(settings, '{}'::jsonb) - 'pendingWinnerIds'
     WHERE id = $1 AND status = 'ending' RETURNING *
   `, [id, JSON.stringify(winnerIds)]);
   return result.rows[0] || null;
