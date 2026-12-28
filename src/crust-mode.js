@@ -46,10 +46,10 @@ async function handleCommand(interaction) {
       `Target: <@${TARGET_USER_ID}>`,
       '',
       enabled
-        ? 'Webhooks created by the target account are deleted. Direct replies from the target account to the SuperUser are also deleted.'
-        : 'Enable this in each server where you want webhook protection and SuperUser reply protection.',
+        ? 'Target-created webhooks are deleted, replies to the SuperUser are removed, and timeouts Crust removes are restored to their original expiry.'
+        : 'Enable this in each server where you want webhook, SuperUser reply, and timeout-restoration protection.',
       '',
-      'Requires View Audit Log + Manage Webhooks to remove target-created webhooks, and Manage Messages to remove replies.',
+      'Requires View Audit Log + Manage Webhooks, Manage Messages, and Moderate Members for timeout restoration.',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
     components: [buttonRow(interaction.user.id, enabled)],
