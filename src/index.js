@@ -68,7 +68,6 @@ client.once(Events.ClientReady, async readyClient => {
     await registerApplicationCommands();
     await db.migrate();
     await giveawayDatabase.ensureSchema();
-    giveawaySystem.startScheduler(readyClient);
     await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
@@ -90,6 +89,8 @@ client.once(Events.ClientReady, async readyClient => {
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
     await boosterPerks.migrate();
     await staffAnalytics.migrate();
+    // Start giveaway scheduling only after message-activity storage is ready.
+    giveawaySystem.startScheduler(readyClient);
     await staffRanking.startScheduler(readyClient);
     await qotdSystem.migrate();
     await voiceHub.initialize(readyClient);
