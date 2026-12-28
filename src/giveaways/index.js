@@ -443,8 +443,10 @@ async function openSettingModal(interaction, id, key) {
     .setTitle(('Edit ' + definition.label).slice(0, 45));
   const input = new TextInputBuilder().setCustomId('value').setLabel(definition.label.slice(0, 45))
     .setStyle(definition.max > 100 ? TextInputStyle.Paragraph : TextInputStyle.Short)
-    .setMaxLength(definition.max).setRequired(key !== 'announcementTemplate' && key !== 'winnerDmTemplate')
-    .setValue(settingValue(giveaway, key).slice(0, definition.max) || (key === 'duration' ? '1h' : ''));
+    .setMaxLength(definition.max).setRequired(key !== 'announcementTemplate' && key !== 'winnerDmTemplate');
+  const currentValue = settingValue(giveaway, key).slice(0, definition.max);
+  if (currentValue) input.setValue(currentValue);
+  else if (key === 'duration') input.setValue('1h');
   modal.addComponents(new ActionRowBuilder().addComponents(input));
   return interaction.showModal(modal);
 }
