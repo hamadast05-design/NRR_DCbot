@@ -104,12 +104,14 @@ async function handleInteraction(interaction) {
     await ensureSamsonSchema();
     const result = await db.query('SELECT id, role_id, removed_permissions, before_permissions, after_permissions, created_at FROM samson_permission_changes WHERE guild_id=$1 AND restored_at IS NULL ORDER BY created_at DESC LIMIT 20', [interaction.guildId]);
     if (!result.rows.length) { await interaction.reply({ content: 'Samson has no pending permission snapshots for this server.', ephemeral: true }); return true; }
-    const summary = result.rows.map(row => '• Role `' + row.role_id + '` — removed permission bits `' + row.removed_permissions + '` (recorded ' + new Date(row.created_at).toISOString() + ')').join('\
-');
-    await interaction.reply({ content: '**Samson permission snapshots**\
-' + summary + '\
-\
-Restoration is deliberately manual and additive: it only re-adds the recorded permission bits to the affected NRR role.', components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(SAMSON_PREFIX + 'confirm').setLabel('Restore recorded NRR permissions').setStyle(ButtonStyle.Success))], ephemeral: true });
+    const summary = result.rows.map(row => '• Role `' + row.role_id + '` — removed permission bits `' + row.removed_permissions + '` (recorded ' + new Date(row.created_at).toISOString() + ')').join('\n');
+    await interaction.reply({
+      content: '**Samson permission snapshots**\n' + summary + '\n\nRestoration is deliberately manual and additive: it only re-adds the recorded permission bits to the affected NRR role.',
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(SAMSON_PREFIX + 'confirm').setLabel('Restore recorded NRR permissions').setStyle(ButtonStyle.Success)
+      )],
+      ephemeral: true,
+    });
     return true;
   }
   if (interaction.customId === SAMSON_PREFIX + 'confirm') {
