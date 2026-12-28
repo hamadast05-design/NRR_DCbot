@@ -1,0 +1,214 @@
+const {
+  PermissionFlagsBits, MessageFlags, ContainerBuilder, TextDisplayBuilder,
+  SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder,
+  ButtonStyle, ChannelSelectMenuBuilder, ChannelType, RoleSelectMenuBuilder,
+  ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder,
+} = require('discord.js');
+const db = require('./database');
+const engine = require('./engine');
+const emojis = require('./emojis');
+
+const PREFIX = 'nrr_giveaway:create:';
+const drafts = new Map();
+const keyFor = i => i.guildId + ':' + i.user.id;
+const emoji = key => ({ id: emojis[key].id, name: emojis[key].name });
+
+function getDraft(i) {
+  const key = keyFor(i);
+  if (!drafts.has(key)) drafts.set(key, {
+    prize: '', duration: '24h', winnerCount: 1, entryMode: 'weighted',
+    channelId: null, requiredRoles: [], requiredBoosts: 0,
+    dailyMessages: 0, extraEntries: 1, winnerRoleIds: [], imageUrl: null,
+    color: '#3c3c3d', announcementTemplate: null, winnerDmTemplate: null,
+    page: 'basics',
+  });
+  return drafts.get(key);
+}
+function rowButton(id, label, icon, style = ButtonStyle.Secondary) {
+  return new ButtonBuilder().setCustomId(PREFIX + id).setLabel(label).setEmoji(emoji(icon)).setStyle(style);
+}
+function createPanel(d) {
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d);
+  panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('## ✨ Create Giveaway'));
+  panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    'Configure everything before publishing. Your giveaway will not appear publicly until you press **Publish Giveaway**.'
+  ));
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    rowButton('page:basics', 'Basics', 'gift', d.page === 'basics' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    rowButton('page:eligibility', 'Eligibility', 'eligibility', d.page === 'eligibility' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    rowButton('page:rewards', 'Rewards', 'trophy', d.page === 'rewards' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+    rowButton('page:appearance', 'Appearance', 'palette', d.page === 'appearance' ? ButtonStyle.Primary : ButtonStyle.Secondary),
+  ));
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  const line = (label, value, id, icon = 'edit') => {
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + label + '**  ·  ' + value));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(PREFIX + id).setEmoji(emoji(icon)).setStyle(ButtonStyle.Secondary)
+    ));
+  };
+  if (d.page === 'basics') {
+    line('Prize', d.prize || 'Not set', 'text:prize', 'gift');
+    line('Duration', d.duration, 'text:duration', 'clock');
+    line('Winner count', String(d.winnerCount), 'text:winners', 'trophy');
+    line('Entry mode', d.entryMode, 'text:mode', 'ticket');
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**Announcement channel**  ·  ' + (d.channelId ? '<#' + d.channelId + '>' : 'Not selected')));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ChannelSelectMenuBuilder().setCustomId(PREFIX + 'channel').setPlaceholder('Select announcement channel')
+        .setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(1).setMaxValues(1)
+    ));
+  } else if (d.page === 'eligibility') {
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**Required roles**  ·  ' + (d.requiredRoles.length ? d.requiredRoles.map(x => '<@&' + x + '>').join(', ') : 'None')));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new RoleSelectMenuBuilder().setCustomId(PREFIX + 'required_roles').setPlaceholder('Select required roles')
+        .setMinValues(0).setMaxValues(10)
+    ));
+    line('Minimum server boosts', String(d.requiredBoosts), 'text:boosts', 'eligibility');
+    line('Daily NRR Main Server messages / 24h', String(d.dailyMessages), 'text:daily', 'message');
+    line('Extra entries (weighted mode)', String(d.extraEntries), 'text:extra', 'sliders');
+  } else if (d.page === 'rewards') {
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**Winner roles**  ·  ' + (d.winnerRoleIds.length ? d.winnerRoleIds.map(x => '<@&' + x + '>').join(', ') : 'None')));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new RoleSelectMenuBuilder().setCustomId(PREFIX + 'winner_roles').setPlaceholder('Select winner reward roles')
+        .setMinValues(0).setMaxValues(10)
+    ));
+    line('Giveaway announcement message', d.announcementTemplate ? 'Custom message set' : 'Default message', 'text:announcement', 'message');
+    line('Winner DM message', d.winnerDmTemplate ? 'Custom message set' : 'Default message', 'text:winnerdm', 'message');
+  } else {
+    line('Prize image', d.imageUrl ? 'Image uploaded' : 'No image uploaded', 'image', 'image');
+    line('Accent color', d.color, 'text:color', 'palette');
+  }
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(
+    '**Ready to publish?** ' + (d.prize && d.channelId ? 'Required basics are set.' : 'Set a prize and announcement channel first.') +
+    '\n-# Duration: ' + d.duration + ' · Winners: ' + d.winnerCount + ' · Mode: ' + d.entryMode
+  ));
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    rowButton('publish', 'Publish Giveaway', 'gift', ButtonStyle.Success).setDisabled(!d.prize || !d.channelId),
+    rowButton('cancel', 'Cancel', 'back', ButtonStyle.Secondary),
+  ));
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Community · Giveaway Setup'));
+  return panel;
+}
+async function render(i) {
+  const d = getDraft(i);
+  return i.update({ components: [createPanel(d)], flags: MessageFlags.IsComponentsV2 });
+}
+async function openTextModal(i, field) {
+  const d = getDraft(i);
+  const config = {
+    prize: ['Prize', 'short', 100, d.prize, true],
+    duration: ['Duration (e.g. 30m, 6h, 2d)', 'short', 20, d.duration, true],
+    winners: ['Number of winners (1–100)', 'short', 3, String(d.winnerCount), true],
+    mode: ['Entry mode: weighted or unique', 'short', 10, d.entryMode, true],
+    boosts: ['Minimum server boost count', 'short', 3, String(d.requiredBoosts), true],
+    daily: ['Required messages in NRR Main Server / 24h', 'short', 6, String(d.dailyMessages), true],
+    extra: ['Extra weighted entries (1–10000)', 'short', 5, String(d.extraEntries), true],
+    announcement: ['Announcement text (placeholders supported)', 'paragraph', 1000, d.announcementTemplate || '', false],
+    winnerdm: ['Winner DM text', 'paragraph', 1000, d.winnerDmTemplate || '', false],
+    color: ['Accent color (#RRGGBB)', 'short', 7, d.color, true],
+  }[field];
+  if (!config) return i.reply({ content: '❌ Unknown setting.', ephemeral: true });
+  const modal = new ModalBuilder().setCustomId(PREFIX + 'submit:' + field).setTitle(('Set ' + config[0]).slice(0,45));
+  const input = new TextInputBuilder().setCustomId('value').setLabel(config[0].slice(0,45))
+    .setStyle(config[1] === 'paragraph' ? TextInputStyle.Paragraph : TextInputStyle.Short)
+    .setMaxLength(config[2]).setRequired(config[4]);
+  if (config[3]) input.setValue(String(config[3]).slice(0,config[2]));
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
+  return i.showModal(modal);
+}
+async function openImageModal(i) {
+  const modal = new ModalBuilder().setCustomId(PREFIX + 'submit:image').setTitle('Upload giveaway image');
+  modal.addComponents(new ActionRowBuilder().addComponents(
+    new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true)
+  ));
+  return i.showModal(modal);
+}
+async function publish(i) {
+  const d = getDraft(i);
+  const channel = await i.guild.channels.fetch(d.channelId).catch(() => null);
+  if (!channel?.isTextBased() || !channel.permissionsFor(i.guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+    return i.reply({ content: '❌ I cannot publish in that channel. Select another channel or check my permissions.', ephemeral: true });
+  }
+  let endsAt;
+  try { endsAt = engine.parseDuration(d.duration); }
+  catch (e) { return i.reply({ content: '❌ ' + e.message, ephemeral: true }); }
+  await i.deferUpdate();
+  let giveaway;
+  let message;
+  try {
+    giveaway = await db.createGiveaway({
+      guildId: i.guildId, channelId: channel.id, hostId: i.user.id,
+      prize: d.prize, winnerCount: d.winnerCount, endsAt, entryMode: d.entryMode,
+      createdBy: i.user.id,
+      settings: {
+        requiredRoles: d.requiredRoles, requiredBoosts: d.requiredBoosts,
+        dailyMessages: d.dailyMessages, extraEntries: d.extraEntries,
+        winnerRoleIds: d.winnerRoleIds, imageUrl: d.imageUrl, color: d.color,
+        announcementTemplate: d.announcementTemplate, winnerDmTemplate: d.winnerDmTemplate,
+      },
+    });
+    const { publicGiveawayPayload } = require('./index-public');
+    message = await channel.send(publicGiveawayPayload(giveaway));
+    await db.setGiveawayMessage(giveaway.id, message.id);
+    await db.recordAudit(giveaway.id, i.guildId, i.user.id, 'created', { prize: d.prize, channelId: channel.id });
+    drafts.delete(keyFor(i));
+    const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ✅ Giveaway Published'))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('Giveaway **#' + giveaway.id + '** is now live in <#' + channel.id + '>.'))
+      .addActionRowComponents(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('nrr_giveaway:detail:' + giveaway.id).setLabel('Manage Giveaway').setEmoji(emoji('edit')).setStyle(ButtonStyle.Primary)
+      ));
+    return i.editReply({ components: [panel], flags: MessageFlags.IsComponentsV2 });
+  } catch (error) {
+    console.error('[Giveaways] Creation wizard publish failed:', error);
+    if (message) await message.delete().catch(() => {});
+    if (giveaway) await db.cancelGiveaway(giveaway.id, i.guildId, i.user.id).catch(() => {});
+    return i.editReply({ content: '❌ The giveaway could not be published. Check the bot logs for the exact error.', components: [] });
+  }
+}
+async function handleInteraction(i) {
+  if (!i.customId?.startsWith(PREFIX)) return false;
+  if (i.isButton()) {
+    const action = i.customId.slice(PREFIX.length);
+    if (action.startsWith('page:')) { getDraft(i).page = action.slice(5); return render(i); }
+    if (action.startsWith('text:')) return openTextModal(i, action.slice(5));
+    if (action === 'image') return openImageModal(i);
+    if (action === 'publish') return publish(i);
+    if (action === 'cancel') { drafts.delete(keyFor(i)); return i.update({ content: 'Giveaway setup cancelled.', components: [], flags: MessageFlags.Ephemeral }); }
+  }
+  if (i.isChannelSelectMenu() && i.customId === PREFIX + 'channel') {
+    getDraft(i).channelId = i.values[0]; getDraft(i).page = 'basics'; return render(i);
+  }
+  if (i.isRoleSelectMenu() && i.customId === PREFIX + 'required_roles') {
+    getDraft(i).requiredRoles = i.values; getDraft(i).page = 'eligibility'; return render(i);
+  }
+  if (i.isRoleSelectMenu() && i.customId === PREFIX + 'winner_roles') {
+    getDraft(i).winnerRoleIds = i.values; getDraft(i).page = 'rewards'; return render(i);
+  }
+  if (i.isModalSubmit() && i.customId.startsWith(PREFIX + 'submit:')) {
+    const field = i.customId.slice((PREFIX + 'submit:').length);
+    const d = getDraft(i);
+    if (field === 'image') {
+      const files = i.fields.getUploadedFiles('image');
+      const attachment = files?.first();
+      if (!attachment || !attachment.contentType?.startsWith('image/')) return i.reply({ content: '❌ Please upload a valid image file.', ephemeral: true });
+      d.imageUrl = attachment.url;
+      d.page = 'appearance';
+    } else {
+      const value = i.fields.getTextInputValue('value').trim();
+      if (field === 'prize') { if (!value) return i.reply({ content: '❌ Prize is required.', ephemeral: true }); d.prize = value; d.page = 'basics'; }
+      else if (field === 'duration') { try { engine.parseDuration(value); d.duration = value; } catch (e) { return i.reply({ content: '❌ ' + e.message, ephemeral: true }); } d.page = 'basics'; }
+      else if (field === 'winners') { const n = Number(value); if (!Number.isInteger(n) || n < 1 || n > 100) return i.reply({ content: '❌ Enter a whole number from 1 to 100.', ephemeral: true }); d.winnerCount = n; d.page = 'basics'; }
+      else if (field === 'mode') { if (!['weighted','unique'].includes(value.toLowerCase())) return i.reply({ content: '❌ Choose weighted or unique.', ephemeral: true }); d.entryMode = value.toLowerCase(); d.page = 'basics'; }
+      else if (field === 'boosts' || field === 'daily' || field === 'extra') { const n = Number(value); const min = field === 'extra' ? 1 : 0; const max = field === 'daily' ? 100000 : field === 'extra' ? 10000 : 100; if (!Number.isInteger(n) || n < min || n > max) return i.reply({ content: '❌ Enter a whole number in the allowed range.', ephemeral: true }); if (field === 'boosts') d.requiredBoosts = n; if (field === 'daily') d.dailyMessages = n; if (field === 'extra') d.extraEntries = n; d.page = 'eligibility'; }
+      else if (field === 'announcement') { d.announcementTemplate = value || null; d.page = 'rewards'; }
+      else if (field === 'winnerdm') { d.winnerDmTemplate = value || null; d.page = 'rewards'; }
+      else if (field === 'color') { if (!/^#[0-9a-fA-F]{6}$/.test(value)) return i.reply({ content: '❌ Use a hex color such as #5865F2.', ephemeral: true }); d.color = value; d.page = 'appearance'; }
+    }
+    return i.update({ components: [createPanel(d)], flags: MessageFlags.IsComponentsV2 });
+  }
+  return false;
+}
+module.exports = { handleInteraction, createPanel };
