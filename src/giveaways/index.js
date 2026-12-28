@@ -669,7 +669,7 @@ async function handleInteraction(interaction) {
     if (!(await requireAdmin(interaction))) return;
     const id = interaction.customId.slice((PREFIX + 'remove_submit:').length);
     const userId = interaction.fields.getTextInputValue('user_id').trim();
-    if (!/^\d{17,22}$/.test(id) || !/^\d{17,22}$/.test(userId)) return interaction.reply({ content: '❌ Invalid giveaway or user ID.', ephemeral: true });
+    if (!/^\d{1,20}$/.test(id) || !/^\d{17,22}$/.test(userId)) return interaction.reply({ content: '❌ Invalid giveaway or user ID.', ephemeral: true });
     const giveaway = await db.getGiveaway(id, interaction.guildId);
     if (!giveaway) return interaction.reply({ content: '❌ Giveaway not found.', ephemeral: true });
     if (giveaway.status !== 'active') return interaction.reply({ content: '❌ Participants can only be removed while a giveaway is active.', ephemeral: true });
