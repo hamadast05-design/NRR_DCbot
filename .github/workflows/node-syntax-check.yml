@@ -5,6 +5,7 @@ on:
     branches:
       - feature/staff-ranking
       - feature/invite-logger
+      - feature/giveaway-phase-2
   pull_request:
 
 jobs:
@@ -29,6 +30,8 @@ jobs:
             ActionRowBuilder,
             ContainerBuilder,
             MessageFlags,
+            MediaGalleryBuilder,
+            MediaGalleryItemBuilder,
             SeparatorBuilder,
             StringSelectMenuBuilder,
             TextDisplayBuilder,
@@ -50,8 +53,15 @@ jobs:
           if (!MessageFlags.IsComponentsV2 || !container.toJSON().components.length) {
             throw new Error('Discord Components V2 builders are unavailable.');
           }
-          console.log('Components V2 builders and slash command builder verified.');
+          const gallery = new MediaGalleryBuilder().addItems(
+            new MediaGalleryItemBuilder().setURL('https://example.com/giveaway.png').setDescription('Giveaway prize')
+          );
+          if (!gallery.toJSON().items?.length) throw new Error('Media gallery builder is unavailable.');
+          console.log('Components V2 builders, media gallery, and slash command builder verified.');
           NODE
+
+      - name: Run giveaway unit tests
+        run: node --test test/*.test.js
 
       - name: Verify Santa Gift interactive reveal
         run: |

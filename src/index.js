@@ -69,7 +69,6 @@ client.once(Events.ClientReady, async readyClient => {
     await registerApplicationCommands();
     await db.migrate();
     await giveawayDatabase.ensureSchema();
-    giveawaySystem.startScheduler(readyClient);
     await inviteLogger.migrate();
     await creatorProgram.migrate();
     await creatorApplications.migrate();
@@ -91,6 +90,8 @@ client.once(Events.ClientReady, async readyClient => {
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
     await boosterPerks.migrate();
     await staffAnalytics.migrate();
+    // Start giveaway scheduling only after message-activity storage is ready.
+    giveawaySystem.startScheduler(readyClient);
     await staffRanking.startScheduler(readyClient);
     await qotdSystem.migrate();
     await voiceHub.initialize(readyClient);
@@ -169,8 +170,8 @@ client.on(Events.GuildRoleUpdate, async (oldRole, newRole) => {
 });
 
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
-  try { await roverNicknameGuard.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[RoVerNicknameGuard] Member update handler failed:', error); }
   await crustMode.onMemberUpdate(oldMember, newMember).catch(error => console.error('[CrustMode] Timeout restoration failed:', error));
+  try { await roverNicknameGuard.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[RoVerNicknameGuard] Member update handler failed:', error); }
   await boosterPerks.onMemberUpdate(oldMember, newMember).catch(error => console.error('Booster perk boost-session update failed:', error));
   try { await unverifiedRole.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[UnverifiedRole] Member update handler failed:', error); }
 });

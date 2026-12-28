@@ -31,7 +31,6 @@ async function ensureSchema() {
 
     CREATE INDEX IF NOT EXISTS idx_nrr_giveaways_guild_status
       ON nrr_giveaways(guild_id, status, ends_at);
-
     CREATE INDEX IF NOT EXISTS idx_nrr_giveaways_due
       ON nrr_giveaways(status, ends_at)
       WHERE status = 'active';
@@ -45,7 +44,6 @@ async function ensureSchema() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (giveaway_id, user_id)
     );
-
     CREATE INDEX IF NOT EXISTS idx_nrr_giveaway_entries_user
       ON nrr_giveaway_entries(guild_id, user_id, joined_at DESC);
 
@@ -58,7 +56,6 @@ async function ensureSchema() {
       details JSONB NOT NULL DEFAULT '{}'::jsonb,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-
     CREATE INDEX IF NOT EXISTS idx_nrr_giveaway_audit_giveaway
       ON nrr_giveaway_audit(giveaway_id, created_at DESC);
   `);
@@ -81,17 +78,11 @@ async function createGiveaway(data) {
 }
 
 async function setGiveawayMessage(id, messageId) {
-  await db.query(
-    'UPDATE nrr_giveaways SET message_id = $2 WHERE id = $1',
-    [id, messageId]
-  );
+  await db.query('UPDATE nrr_giveaways SET message_id = $2 WHERE id = $1', [id, messageId]);
 }
 
 async function getGiveaway(id, guildId) {
-  const result = await db.query(
-    'SELECT * FROM nrr_giveaways WHERE id = $1 AND guild_id = $2',
-    [id, guildId]
-  );
+  const result = await db.query('SELECT * FROM nrr_giveaways WHERE id = $1 AND guild_id = $2', [id, guildId]);
   return result.rows[0] || null;
 }
 
@@ -102,20 +93,34 @@ async function listGiveaways(guildId, status = null, limit = 10) {
       (SELECT COALESCE(SUM(e.entry_count), 0)::int FROM nrr_giveaway_entries e WHERE e.giveaway_id = g.id) AS total_entries
     FROM nrr_giveaways g
     WHERE g.guild_id = $1 AND ($2::text IS NULL OR g.status = $2)
-    ORDER BY g.created_at DESC
-    LIMIT $3
+    ORDER BY g.created_at DESC LIMIT $3
   `, [guildId, status, limit]);
   return result.rows;
 }
 
+async function updateGiveaway(id, guildId, patch) {
+  const allowed = ['channel_id', 'host_id', 'prize', 'winner_count', 'ends_at', 'entry_mode', 'settings'];
+  const fields = [];
+  const values = [id, guildId];
+  for (const key of allowed) {
+    if (!Object.prototype.hasOwnProperty.call(patch, key)) continue;
+    values.push(key === 'settings' ? JSON.stringify(patch[key]) : patch[key]);
+    fields.push(key + ' = $' + values.length + (key === 'settings' ? '::jsonb' : ''));
+  }
+  if (!fields.length) return getGiveaway(id, guildId);
+  const result = await db.query(
+    'UPDATE nrr_giveaways SET ' + fields.join(', ') + ' WHERE id = $1 AND guild_id = $2 AND status = \'active\' RETURNING *',
+    values
+  );
+  return result.rows[0] || null;
+}
+
 async function addEntry(giveawayId, guildId, userId, entryCount = 1) {
   const result = await db.query(`
-    INSERT INTO nrr_giveaway_entries
-      (giveaway_id, guild_id, user_id, entry_count)
+    INSERT INTO nrr_giveaway_entries (giveaway_id, guild_id, user_id, entry_count)
     SELECT g.id, g.guild_id, $3, $4
     FROM nrr_giveaways g
-    WHERE g.id = $1 AND g.guild_id = $2
-      AND g.status = 'active' AND g.ends_at > NOW()
+    WHERE g.id = $1 AND g.guild_id = $2 AND g.status = 'active' AND g.ends_at > NOW()
     ON CONFLICT (giveaway_id, user_id) DO UPDATE
       SET entry_count = EXCLUDED.entry_count, updated_at = NOW()
     RETURNING *
@@ -131,10 +136,18 @@ async function removeEntry(giveawayId, userId) {
   return result.rowCount > 0;
 }
 
+async function listEntries(giveawayId, limit = 100) {
+  const result = await db.query(`
+    SELECT user_id, entry_count, joined_at, updated_at
+    FROM nrr_giveaway_entries WHERE giveaway_id = $1
+    ORDER BY joined_at ASC LIMIT $2
+  `, [giveawayId, limit]);
+  return result.rows;
+}
+
 async function claimStaleEnding(id) {
   const result = await db.query(`
-    UPDATE nrr_giveaways
-    SET ending_started_at = NOW()
+    UPDATE nrr_giveaways SET ending_started_at = NOW()
     WHERE id = $1 AND status = 'ending'
       AND (ending_started_at IS NULL OR ending_started_at <= NOW() - INTERVAL '2 minutes')
     RETURNING *
@@ -143,72 +156,89 @@ async function claimStaleEnding(id) {
 }
 
 async function getEntries(giveawayId) {
-  const result = await db.query(`
-    SELECT user_id, entry_count, joined_at
-    FROM nrr_giveaway_entries
-    WHERE giveaway_id = $1
-    ORDER BY joined_at ASC
-  `, [giveawayId]);
+  const result = await db.query(
+    'SELECT user_id, entry_count, joined_at FROM nrr_giveaway_entries WHERE giveaway_id = $1 ORDER BY joined_at ASC',
+    [giveawayId]
+  );
   return result.rows;
 }
 
 async function claimEnding(id, force = false) {
   const result = await db.query(`
-    UPDATE nrr_giveaways
-    SET status = 'ending', ending_started_at = NOW()
-    WHERE id = $1 AND status = 'active'
-      AND ($2::boolean = TRUE OR ends_at <= NOW())
+    UPDATE nrr_giveaways SET status = 'ending', ending_started_at = NOW()
+    WHERE id = $1 AND status = 'active' AND ($2::boolean = TRUE OR ends_at <= NOW())
     RETURNING *
   `, [id, force]);
   return result.rows[0] || null;
 }
 
-async function completeGiveaway(id, winnerIds) {
+async function setPendingWinners(id, winnerIds) {
   const result = await db.query(`
     UPDATE nrr_giveaways
-    SET status = 'ended', winners = $2::jsonb, ended_at = NOW()
+    SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingWinnerIds}', $2::jsonb, TRUE)
     WHERE id = $1 AND status = 'ending'
     RETURNING *
   `, [id, JSON.stringify(winnerIds)]);
   return result.rows[0] || null;
 }
 
-async function cancelGiveaway(id, guildId, actorId) {
+async function completeGiveaway(id, winnerIds) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways SET status = 'ended', winners = $2::jsonb, ended_at = NOW(),
+      settings = COALESCE(settings, '{}'::jsonb) - 'pendingWinnerIds'
+    WHERE id = $1 AND status = 'ending' RETURNING *
+  `, [id, JSON.stringify(winnerIds)]);
+  return result.rows[0] || null;
+}
+
+async function stageReroll(id, guildId, winnerIds, excludedUserIds = []) {
   const result = await db.query(`
     UPDATE nrr_giveaways
-    SET status = 'cancelled', ended_at = NOW()
-    WHERE id = $1 AND guild_id = $2 AND status IN ('draft','active')
+    SET settings = jsonb_set(
+      jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingRerollIds}', $3::jsonb, TRUE),
+      '{rerollHistory}', $4::jsonb, TRUE
+    )
+    WHERE id = $1 AND guild_id = $2 AND status = 'ended'
     RETURNING *
+  `, [id, guildId, JSON.stringify(winnerIds), JSON.stringify([...new Set(excludedUserIds.map(String))])]);
+  return result.rows[0] || null;
+}
+
+async function setWinners(id, guildId, winnerIds) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways SET winners = $3::jsonb, settings = COALESCE(settings, '{}'::jsonb) - 'pendingRerollIds'
+    WHERE id = $1 AND guild_id = $2 AND status = 'ended' RETURNING *
+  `, [id, guildId, JSON.stringify(winnerIds)]);
+  return result.rows[0] || null;
+}
+
+async function cancelGiveaway(id, guildId, actorId) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways SET status = 'cancelled', ended_at = NOW()
+    WHERE id = $1 AND guild_id = $2 AND status IN ('draft','active') RETURNING *
   `, [id, guildId]);
-  if (result.rows[0]) {
-    await db.query(`
-      INSERT INTO nrr_giveaway_audit (giveaway_id, guild_id, actor_id, action)
-      VALUES ($1,$2,$3,'cancelled')
-    `, [id, guildId, actorId]);
-  }
+  if (result.rows[0]) await recordAudit(id, guildId, actorId, 'cancelled');
   return result.rows[0] || null;
 }
 
 async function recordAudit(giveawayId, guildId, actorId, action, details = {}) {
   await db.query(`
-    INSERT INTO nrr_giveaway_audit
-      (giveaway_id, guild_id, actor_id, action, details)
+    INSERT INTO nrr_giveaway_audit (giveaway_id, guild_id, actor_id, action, details)
     VALUES ($1,$2,$3,$4,$5::jsonb)
   `, [giveawayId, guildId, actorId, action, JSON.stringify(details)]);
 }
 
+async function getAudit(giveawayId, limit = 25) {
+  const result = await db.query(
+    'SELECT * FROM nrr_giveaway_audit WHERE giveaway_id = $1 ORDER BY created_at DESC LIMIT $2',
+    [giveawayId, limit]
+  );
+  return result.rows;
+}
+
 module.exports = {
-  ensureSchema,
-  createGiveaway,
-  setGiveawayMessage,
-  getGiveaway,
-  listGiveaways,
-  addEntry,
-  removeEntry,
-  getEntries,
-  claimStaleEnding,
-  claimEnding,
-  completeGiveaway,
-  cancelGiveaway,
-  recordAudit,
+  ensureSchema, createGiveaway, setGiveawayMessage, getGiveaway, listGiveaways,
+  updateGiveaway, addEntry, removeEntry, listEntries, getEntries,
+  claimStaleEnding, claimEnding, setPendingWinners, completeGiveaway, setWinners,
+  cancelGiveaway, recordAudit, getAudit, stageReroll,
 };
