@@ -85,7 +85,12 @@ function dashboardContainer(page, data = {}) {
           'Host: <@' + row.host_id + '> · Participants: ' + row.participant_count +
           ' · Entries: ' + row.total_entries + '\nStatus: ' + state;
       }).join('\n\n');
-      panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(body.slice(0, 3800)));
+      panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(body.slice(0, 3000)));
+      for (const row of rows.slice(0, 4)) {
+        panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId(PREFIX + 'detail:' + row.id).setLabel('Manage #' + row.id).setEmoji(emoji('edit')).setStyle(ButtonStyle.Primary)
+        ));
+      }
     }
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Home').setEmoji(emoji('home')).setStyle(ButtonStyle.Secondary),
@@ -340,12 +345,227 @@ function startScheduler(client) {
   return setInterval(() => finishDueGiveaways(client).catch(error => console.error('[Giveaways] Scheduler tick failed:', error)), 15000);
 }
 
+
+function detailContainer(giveaway, entries = []) {
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🎁 Giveaway #' + giveaway.id))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      '**Prize:** ' + giveaway.prize +
+      '\\n**Status:** ' + giveaway.status +
+      '\\n**Host:** <@' + giveaway.host_id + '>' +
+      '\\n**Channel:** <#' + giveaway.channel_id + '>' +
+      '\\n**Winners:** ' + giveaway.winner_count +
+      '\\n**Entry mode:** ' + giveaway.entry_mode +
+      '\\n**Ends:** <t:' + Math.floor(new Date(giveaway.ends_at).getTime() / 1000) + ':F>' +
+      '\\n**Participants:** ' + entries.length +
+      '\\n**Selected winners:** ' + ((giveaway.winners || []).length ? giveaway.winners.map(id => '<@' + id + '>').join(', ') : 'Not selected')
+    ))
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'edit:' + giveaway.id).setLabel('Edit Settings').setEmoji(emoji('edit')).setStyle(ButtonStyle.Primary).setDisabled(giveaway.status !== 'active'),
+    new ButtonBuilder().setCustomId(PREFIX + 'participants:' + giveaway.id).setLabel('Participants').setEmoji(emoji('people')).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(PREFIX + 'end:' + giveaway.id).setLabel('End Now').setEmoji(emoji('stop')).setStyle(ButtonStyle.Danger).setDisabled(giveaway.status !== 'active'),
+    new ButtonBuilder().setCustomId(PREFIX + 'reroll:' + giveaway.id).setLabel('Reroll').setEmoji(emoji('refresh')).setStyle(ButtonStyle.Success).setDisabled(giveaway.status !== 'ended')
+  ));
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Back to Active').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Home').setEmoji(emoji('home')).setStyle(ButtonStyle.Secondary)
+  ));
+  panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Community · Giveaway Management'));
+  return panel;
+}
+
+async function renderDetail(interaction, id, update = true) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway) {
+    const payload = { content: '❌ Giveaway not found in this server.', ephemeral: true };
+    return update ? interaction.update(payload) : interaction.reply(payload);
+  }
+  const entries = await db.listEntries(id, 100);
+  const payload = { components: [detailContainer(giveaway, entries)], flags: MessageFlags.IsComponentsV2 };
+  return update ? interaction.update(payload) : interaction.reply({ ...payload, flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2 });
+}
+
+const SETTING_DEFINITIONS = {
+  prize: { label: 'Prize', type: 'text', max: 100 },
+  winner_count: { label: 'Winner count', type: 'number', min: 1, max: 100 },
+  duration: { label: 'Duration from now', type: 'duration', max: 20 },
+  entry_mode: { label: 'Entry mode (weighted or unique)', type: 'mode', max: 10 },
+  channel_id: { label: 'Announcement channel ID', type: 'snowflake', max: 22 },
+  host_id: { label: 'Host user ID', type: 'snowflake', max: 22 },
+  requiredRoles: { label: 'Required role IDs (comma-separated)', type: 'roles', max: 1000 },
+  requiredBoosts: { label: 'Minimum server boost count', type: 'number', min: 0, max: 100 },
+  dailyMessages: { label: 'Required NRR Main Server messages / 24h', type: 'number', min: 0, max: 100000 },
+  extraEntries: { label: 'Weighted entry count', type: 'number', min: 1, max: 10000 },
+  winnerRoleIds: { label: 'Winner role IDs (comma-separated)', type: 'roles', max: 1000 },
+  announcementTemplate: { label: 'Giveaway announcement text', type: 'text', max: 1000 },
+  winnerDmTemplate: { label: 'Winner DM text', type: 'text', max: 1000 },
+  imageUrl: { label: 'Image URL (https)', type: 'url', max: 500 },
+  color: { label: 'Accent color (hex, e.g. #5865F2)', type: 'color', max: 7 },
+};
+
+function settingValue(giveaway, key) {
+  if (key === 'duration') return '';
+  if (Object.prototype.hasOwnProperty.call(giveaway, key)) return String(giveaway[key] ?? '');
+  const value = giveaway.settings?.[key];
+  if (key === 'requiredRoles' || key === 'winnerRoleIds') return Array.isArray(value) ? value.join(',') : '';
+  return value === undefined || value === null ? '' : String(value);
+}
+
+async function openSettingModal(interaction, id, key) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  const definition = SETTING_DEFINITIONS[key];
+  if (!giveaway || giveaway.status !== 'active' || !definition) {
+    return interaction.reply({ content: '❌ This setting cannot be edited now.', ephemeral: true });
+  }
+  const modal = new ModalBuilder().setCustomId(PREFIX + 'setting_submit:' + id + ':' + key)
+    .setTitle(('Edit ' + definition.label).slice(0, 45));
+  const input = new TextInputBuilder().setCustomId('value').setLabel(definition.label.slice(0, 45))
+    .setStyle(definition.max > 100 ? TextInputStyle.Paragraph : TextInputStyle.Short)
+    .setMaxLength(definition.max).setRequired(key !== 'announcementTemplate' && key !== 'winnerDmTemplate')
+    .setValue(settingValue(giveaway, key).slice(0, definition.max));
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
+  return interaction.showModal(modal);
+}
+
+async function saveSetting(interaction, id, key) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  const definition = SETTING_DEFINITIONS[key];
+  if (!giveaway || giveaway.status !== 'active' || !definition) {
+    return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
+  }
+  const raw = interaction.fields.getTextInputValue('value').trim();
+  let value = raw;
+  try {
+    if (definition.type === 'number') {
+      value = Number(raw);
+      if (!Number.isInteger(value) || value < definition.min || value > definition.max) throw new Error();
+    } else if (definition.type === 'duration') {
+      value = engine.parseDuration(raw);
+    } else if (definition.type === 'mode') {
+      value = raw.toLowerCase();
+      if (!['weighted', 'unique'].includes(value)) throw new Error();
+    } else if (definition.type === 'snowflake') {
+      if (!/^\\d{17,22}$/.test(raw)) throw new Error();
+    } else if (definition.type === 'roles') {
+      value = raw ? [...new Set(raw.split(/[\\s,]+/).filter(Boolean))] : [];
+      if (value.some(id => !/^\\d{17,22}$/.test(id))) throw new Error();
+    } else if (definition.type === 'url') {
+      if (raw) { const url = new URL(raw); if (url.protocol !== 'https:') throw new Error(); }
+    } else if (definition.type === 'color') {
+      if (!/^#[0-9a-fA-F]{6}$/.test(raw)) throw new Error();
+    } else if (!raw && key === 'prize') throw new Error();
+  } catch {
+    return interaction.reply({ content: '❌ That value is invalid. Please check the format and allowed range, then try again.', ephemeral: true });
+  }
+
+  const patch = {};
+  if (['prize','winner_count','entry_mode','channel_id','host_id'].includes(key)) patch[key] = value;
+  else if (key === 'duration') patch.ends_at = value;
+  else patch.settings = { ...(giveaway.settings || {}), [key]: value };
+  const updated = await db.updateGiveaway(id, interaction.guildId, patch);
+  if (!updated) return interaction.reply({ content: '❌ The giveaway could not be updated.', ephemeral: true });
+
+  if (['prize','winner_count','channel_id','host_id','duration'].includes(key)) {
+    const channel = await interaction.client.channels.fetch(updated.channel_id).catch(() => null);
+    const message = await channel?.messages.fetch(updated.message_id).catch(() => null);
+    if (message) await message.edit(publicGiveawayPayload(updated));
+  }
+  await db.recordAudit(id, interaction.guildId, interaction.user.id, 'setting_updated', { key, value: key === 'duration' ? value.toISOString() : value });
+  return interaction.reply({ content: '✅ Updated **' + definition.label + '** for giveaway #' + id + '.', ephemeral: true });
+}
+
+async function showSettingMenu(interaction, id) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⚙️ Edit Giveaway #' + id))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Each control opens its own focused editor.'));
+  const keys = ['prize','winner_count','duration','entry_mode','channel_id','host_id','requiredRoles','requiredBoosts','dailyMessages','extraEntries','winnerRoleIds','announcementTemplate','winnerDmTemplate','imageUrl','color'];
+  const labels = ['Prize','Winners','Duration','Entry mode','Channel','Host','Required roles','Server boosts','Daily messages','Extra entries','Winner roles','Create message','Winner DM','Image URL','Color'];
+  for (let i=0;i<keys.length;i+=5) {
+    const row = new ActionRowBuilder();
+    for (let j=i;j<Math.min(i+5,keys.length);j++) {
+      row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'setting:' + id + ':' + keys[j])
+        .setLabel(labels[j]).setEmoji(emoji('edit')).setStyle(ButtonStyle.Secondary));
+    }
+    panel.addActionRowComponents(row);
+  }
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
+  ));
+  return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
+}
+
+async function rerollGiveaway(interaction, id) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway || giveaway.status !== 'ended') return interaction.reply({ content: '❌ Only completed giveaways can be rerolled.', ephemeral: true });
+  const entries = await db.getEntries(id);
+  const winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, giveaway.winners || []);
+  if (!winners.length) return interaction.reply({ content: '❌ No eligible non-winning participants remain to reroll.', ephemeral: true });
+  const updated = await db.setWinners(id, interaction.guildId, winners);
+  if (!updated) return interaction.reply({ content: '❌ The winners could not be updated.', ephemeral: true });
+  const channel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
+  const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
+  if (message) {
+    const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('**Prize:** ' + giveaway.prize + '\\n**Winner(s):** ' + winners.map(userId => '<@' + userId + '>').join(', ')));
+    await message.edit({ components: [panel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+  }
+  await db.recordAudit(id, interaction.guildId, interaction.user.id, 'rerolled', { previousWinners: giveaway.winners || [], winnerIds: winners });
+  return interaction.reply({ content: '✅ New winner(s): ' + winners.map(userId => '<@' + userId + '>').join(', '), ephemeral: true, allowedMentions: { parse: [] } });
+}
+
+async function showParticipants(interaction, id) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway) return interaction.reply({ content: '❌ Giveaway not found.', ephemeral: true });
+  const entries = await db.listEntries(id, 25);
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 👥 Participants · Giveaway #' + id))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(entries.length
+      ? entries.map((entry,index) => (index+1)+'. <@'+entry.user_id+'> · '+entry.entry_count+' entr'+(entry.entry_count===1?'y':'ies')).join('\\n')
+      : 'No participants yet.'));
+  const row = new ActionRowBuilder();
+  if (entries.length) row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'remove_entry:' + id).setLabel('Remove participant').setStyle(ButtonStyle.Danger));
+  row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
+  panel.addActionRowComponents(row);
+  return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
+}
+
+async function openRemoveParticipantModal(interaction, id) {
+  const modal = new ModalBuilder().setCustomId(PREFIX + 'remove_submit:' + id).setTitle('Remove Giveaway Participant');
+  modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder()
+    .setCustomId('user_id').setLabel('Participant user ID').setStyle(TextInputStyle.Short)
+    .setPlaceholder('Discord user ID').setMaxLength(22).setRequired(true)));
+  return interaction.showModal(modal);
+}
+
 async function handleInteraction(interaction) {
   if (interaction.isChatInputCommand() && interaction.commandName === 'giveaway') {
     if (!interaction.inGuild() || !(await requireAdmin(interaction))) return;
     return render(interaction, 'home');
   }
   if (interaction.isModalSubmit() && interaction.customId === PREFIX + 'create_submit') return createFromModal(interaction);
+  if (interaction.isModalSubmit() && interaction.customId.startsWith(PREFIX + 'setting_submit:')) {
+    const [, id, key] = interaction.customId.slice((PREFIX + 'setting_submit:').length).match(/^(\\d+):([A-Za-z]+)$/) || [];
+    if (!id || !key) return interaction.reply({ content: '❌ Invalid setting request.', ephemeral: true });
+    if (!(await requireAdmin(interaction))) return;
+    return saveSetting(interaction, id, key);
+  }
+  if (interaction.isModalSubmit() && interaction.customId.startsWith(PREFIX + 'remove_submit:')) {
+    if (!(await requireAdmin(interaction))) return;
+    const id = interaction.customId.slice((PREFIX + 'remove_submit:').length);
+    const userId = interaction.fields.getTextInputValue('user_id').trim();
+    if (!/^\\d{17,22}$/.test(id) || !/^\\d{17,22}$/.test(userId)) return interaction.reply({ content: '❌ Invalid giveaway or user ID.', ephemeral: true });
+    const giveaway = await db.getGiveaway(id, interaction.guildId);
+    if (!giveaway) return interaction.reply({ content: '❌ Giveaway not found.', ephemeral: true });
+    const removed = await db.removeEntry(id, userId);
+    if (!removed) return interaction.reply({ content: '❌ That user is not an entrant in this giveaway.', ephemeral: true });
+    await db.recordAudit(id, interaction.guildId, interaction.user.id, 'participant_removed', { userId });
+    return interaction.reply({ content: '✅ Removed <@' + userId + '> from giveaway #' + id + '.', ephemeral: true, allowedMentions: { parse: [] } });
+  }
   if (interaction.isButton() && interaction.customId.startsWith(PREFIX)) {
     if (interaction.customId.startsWith(PREFIX + 'enter:')) {
       return handleEntry(interaction, interaction.customId.slice((PREFIX + 'enter:').length));
@@ -353,6 +573,27 @@ async function handleInteraction(interaction) {
     if (!(await requireAdmin(interaction))) return;
     const action = interaction.customId.slice(PREFIX.length);
     if (action === 'create_modal') return openCreateModal(interaction);
+    const detailMatch = action.match(/^detail:(\\d+)$/);
+    if (detailMatch) return renderDetail(interaction, detailMatch[1], true);
+    const editMatch = action.match(/^edit:(\\d+)$/);
+    if (editMatch) return showSettingMenu(interaction, editMatch[1]);
+    const settingMatch = action.match(/^setting:(\\d+):([A-Za-z]+)$/);
+    if (settingMatch) return openSettingModal(interaction, settingMatch[1], settingMatch[2]);
+    const participantsMatch = action.match(/^participants:(\\d+)$/);
+    if (participantsMatch) return showParticipants(interaction, participantsMatch[1]);
+    const removeMatch = action.match(/^remove_entry:(\\d+)$/);
+    if (removeMatch) return openRemoveParticipantModal(interaction, removeMatch[1]);
+    const endMatch = action.match(/^end:(\\d+)$/);
+    if (endMatch) {
+      await interaction.deferUpdate();
+      const ended = await endGiveaway(interaction.client, endMatch[1], true);
+      if (!ended) return interaction.followUp({ content: '❌ Giveaway could not be ended.', ephemeral: true });
+      return renderDetail(interaction, endMatch[1], false);
+    }
+    const rerollMatch = action.match(/^reroll:(\\d+)$/);
+    if (rerollMatch) return rerollGiveaway(interaction, rerollMatch[1]);
+    const rowDetailMatch = action.match(/^open:(\\d+)$/);
+    if (rowDetailMatch) return renderDetail(interaction, rowDetailMatch[1], true);
     if (['home', 'active', 'history', 'create'].includes(action)) return render(interaction, action, true);
   }
   return false;
