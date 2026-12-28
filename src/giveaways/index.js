@@ -387,6 +387,7 @@ function detailContainer(giveaway, entries = []) {
     new ButtonBuilder().setCustomId(PREFIX + 'reroll:' + giveaway.id).setLabel('Reroll').setEmoji(emoji('refresh')).setStyle(ButtonStyle.Success).setDisabled(giveaway.status !== 'ended')
   ));
   panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'reroll_include_previous:' + giveaway.id).setLabel('Reroll incl. previous').setStyle(ButtonStyle.Secondary).setDisabled(giveaway.status !== 'ended'),
     new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Back to Active').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Home').setEmoji(emoji('home')).setStyle(ButtonStyle.Secondary)
   ));
@@ -538,20 +539,20 @@ async function showSettingMenu(interaction, id) {
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
-async function rerollGiveaway(interaction, id) {
+async function rerollGiveaway(interaction, id, includePrevious = false) {
   const giveaway = await db.getGiveaway(id, interaction.guildId);
   if (!giveaway || giveaway.status !== 'ended') return interaction.reply({ content: '❌ Only completed giveaways can be rerolled.', ephemeral: true });
   const entries = await db.getEntries(id);
-  let winners = Array.isArray(giveaway.settings?.pendingRerollIds)
+  let winners = !includePrevious && Array.isArray(giveaway.settings?.pendingRerollIds)
     ? giveaway.settings.pendingRerollIds
     : null;
   if (!winners) {
-    const excluded = [...new Set([
+    const excluded = includePrevious ? [] : [...new Set([
       ...(giveaway.winners || []),
       ...(Array.isArray(giveaway.settings?.rerollHistory) ? giveaway.settings.rerollHistory : []),
     ].map(String))];
     winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, excluded);
-    if (!winners.length) return interaction.reply({ content: '❌ No eligible participants remain after excluding all previous winners.', ephemeral: true });
+    if (!winners.length) return interaction.reply({ content: '❌ No eligible participants remain after applying the selected reroll rule.', ephemeral: true });
     const staged = await db.stageReroll(id, interaction.guildId, winners, excluded);
     if (!staged) return interaction.reply({ content: '❌ The reroll could not be prepared.', ephemeral: true });
   }
@@ -653,6 +654,8 @@ async function handleInteraction(interaction) {
     }
     const rerollMatch = action.match(/^reroll:(\d+)$/);
     if (rerollMatch) return rerollGiveaway(interaction, rerollMatch[1]);
+    const rerollAllMatch = action.match(/^reroll_include_previous:(\d+)$/);
+    if (rerollAllMatch) return rerollGiveaway(interaction, rerollAllMatch[1], true);
     const rowDetailMatch = action.match(/^open:(\d+)$/);
     if (rowDetailMatch) return renderDetail(interaction, rowDetailMatch[1], true);
     if (['home', 'active', 'history', 'create'].includes(action)) return render(interaction, action, true);
