@@ -52,3 +52,19 @@ test('formatDuration produces readable compact values', () => {
   assert.equal(formatDuration(90_000), '1m 30s');
   assert.equal(formatDuration(0), '0s');
 });
+
+test('daily message eligibility queries only the configured NRR Main Server guild', async () => {
+  const { meetsDailyMessageRequirement } = require('../src/giveaways/eligibility');
+  const calls = [];
+  const query = async (statement, params) => {
+    calls.push({ statement, params });
+    return { rows: [{ count: 12 }] };
+  };
+  const mainGuildId = '1082454086231801916';
+  const staffGuildId = '1523777931053236346';
+  assert.equal(await meetsDailyMessageRequirement(query, mainGuildId, '100000000000000001', 10), true);
+  assert.equal(calls[0].params[0], mainGuildId);
+  assert.notEqual(calls[0].params[0], staffGuildId);
+  assert.match(calls[0].statement, /guild_id\s*=\s*\$1/);
+  assert.equal(await meetsDailyMessageRequirement(query, mainGuildId, '100000000000000001', 13), false);
+});
