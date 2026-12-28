@@ -7,10 +7,31 @@ const {
   ButtonStyle,
 } = require('discord.js');
 const { SUPERUSER_ID } = require('./access');
+const db = require('./db');
 
 const TARGET_USER_ID = '1566387600548298772';
 const enabledGuilds = new Set();
 const BUTTON_PREFIX = 'crustmode:toggle:';
+const SAMSON_PREFIX = 'samson:restore:';
+const samsonEnabledGuilds = new Set();
+let samsonSchemaReady;
+
+async function ensureSamsonSchema() {
+  if (!samsonSchemaReady) samsonSchemaReady = db.query(`
+    CREATE TABLE IF NOT EXISTS samson_permission_changes (
+      id BIGSERIAL PRIMARY KEY,
+      guild_id TEXT NOT NULL,
+      role_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      removed_permissions TEXT NOT NULL,
+      before_permissions TEXT NOT NULL,
+      after_permissions TEXT NOT NULL,
+      restored_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await samsonSchemaReady;
+}
 
 const command = new SlashCommandBuilder()
   .setName('crust-mode')
@@ -20,13 +41,23 @@ function canControl(interaction) {
   return Boolean(interaction.guildId && interaction.user.id === SUPERUSER_ID);
 }
 
-function buttonRow(userId, enabled) {
+function buttonRow(userId, enabled, guildId) {
   return new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(BUTTON_PREFIX + userId)
       .setLabel(enabled ? 'Disable Crust Mode' : 'Enable Crust Mode')
       .setEmoji(enabled ? '🛑' : '🔥')
-      .setStyle(enabled ? ButtonStyle.Danger : ButtonStyle.Success)
+      .setStyle(enabled ? ButtonStyle.Danger : ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('samson:toggle')
+      .setLabel('Samson: ' + (samsonEnabledGuilds.has(guildId) ? 'ON' : 'OFF'))
+      .setEmoji('🛡️')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId(SAMSON_PREFIX + 'review')
+      .setLabel('Review / restore permissions')
+      .setEmoji('🔧')
+      .setStyle(ButtonStyle.Primary)
   );
 }
 
@@ -52,14 +83,49 @@ async function handleCommand(interaction) {
       'Requires View Audit Log + Manage Webhooks, Manage Messages, and Moderate Members for timeout restoration.',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
-    components: [buttonRow(interaction.user.id, enabled)],
+    components: [buttonRow(interaction.user.id, enabled, interaction.guildId)],
     ephemeral: true,
     allowedMentions: { parse: [] },
   });
 }
 
 async function handleInteraction(interaction) {
-  if (!interaction.isButton() || !interaction.customId.startsWith(BUTTON_PREFIX)) return false;
+  if (!interaction.isButton()) return false;
+  if (interaction.customId === 'samson:toggle') {
+    if (!canControl(interaction)) { await interaction.reply({ content: 'Only the SuperUser can control Samson.', ephemeral: true }); return true; }
+    if (!enabledGuilds.has(interaction.guildId)) { await interaction.reply({ content: 'Enable Crust Mode first; Samson is nested under that protection switch.', ephemeral: true }); return true; }
+    if (samsonEnabledGuilds.has(interaction.guildId)) samsonEnabledGuilds.delete(interaction.guildId);
+    else samsonEnabledGuilds.add(interaction.guildId);
+    await interaction.reply({ content: 'Samson permission monitoring: **' + (samsonEnabledGuilds.has(interaction.guildId) ? 'ON' : 'OFF') + '**. It records permission removals from NRR-assigned roles when Crust is the confirmed audit-log actor. No other roles are modified.', ephemeral: true });
+    return true;
+  }
+  if (interaction.customId === SAMSON_PREFIX + 'review') {
+    if (!canControl(interaction)) { await interaction.reply({ content: 'Only the SuperUser can review or restore Samson snapshots.', ephemeral: true }); return true; }
+    await ensureSamsonSchema();
+    const result = await db.query('SELECT id, role_id, removed_permissions, before_permissions, after_permissions, created_at FROM samson_permission_changes WHERE guild_id=$1 AND restored_at IS NULL ORDER BY created_at DESC LIMIT 20', [interaction.guildId]);
+    if (!result.rows.length) { await interaction.reply({ content: 'Samson has no pending permission snapshots for this server.', ephemeral: true }); return true; }
+    const summary = result.rows.map(row => '• Role `' + row.role_id + '` — removed permission bits `' + row.removed_permissions + '` (recorded ' + new Date(row.created_at).toISOString() + ')').join('\n');
+    await interaction.reply({
+      content: '**Samson permission snapshots**\n' + summary + '\n\nRestoration is deliberately manual and additive: it only re-adds the recorded permission bits to the affected NRR role.',
+      components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(SAMSON_PREFIX + 'confirm').setLabel('Restore recorded NRR permissions').setStyle(ButtonStyle.Success)
+      )],
+      ephemeral: true,
+    });
+    return true;
+  }
+  if (interaction.customId === SAMSON_PREFIX + 'confirm') {
+    if (!canControl(interaction)) { await interaction.reply({ content: 'Only the SuperUser can restore Samson snapshots.', ephemeral: true }); return true; }
+    await ensureSamsonSchema();
+    const result = await db.query('SELECT id, role_id, removed_permissions FROM samson_permission_changes WHERE guild_id=$1 AND restored_at IS NULL ORDER BY created_at ASC LIMIT 100', [interaction.guildId]);
+    let restored=0;
+    for (const row of result.rows) {
+      try { const role = await interaction.guild.roles.fetch(row.role_id); if (!role) continue; const added = BigInt(row.removed_permissions); const next = role.permissions.bitfield | added; await role.setPermissions(next, 'Samson: SuperUser-approved restoration of recorded NRR role permissions'); await db.query('UPDATE samson_permission_changes SET restored_at=NOW() WHERE id=$1', [row.id]); restored++; } catch (error) { console.error('[Samson] Permission restore failed for role', row.role_id, error); }
+    }
+    await interaction.reply({ content: 'Samson restored recorded permission bits on ' + restored + ' NRR role snapshot(s). Review the server audit log for the changes.', ephemeral: true });
+    return true;
+  }
+  if (!interaction.customId.startsWith(BUTTON_PREFIX)) return false;
 
   const ownerId = interaction.customId.slice(BUTTON_PREFIX.length);
   if (interaction.user.id !== ownerId) {
@@ -73,7 +139,10 @@ async function handleInteraction(interaction) {
 
   const enabled = !enabledGuilds.has(interaction.guildId);
   if (enabled) enabledGuilds.add(interaction.guildId);
-  else enabledGuilds.delete(interaction.guildId);
+  else {
+    enabledGuilds.delete(interaction.guildId);
+    samsonEnabledGuilds.delete(interaction.guildId);
+  }
 
   await interaction.update({
     content: [
@@ -87,7 +156,7 @@ async function handleInteraction(interaction) {
       '',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
-    components: [buttonRow(interaction.user.id, enabled)],
+    components: [buttonRow(interaction.user.id, enabled, interaction.guildId)],
     allowedMentions: { parse: [] },
   });
   return true;
@@ -250,6 +319,39 @@ async function onMemberUpdate(oldMember, newMember) {
   return true;
 }
 
+async function onRoleUpdate(oldRole, newRole) {
+  if (!newRole?.guild || !samsonEnabledGuilds.has(newRole.guild.id) || !enabledGuilds.has(newRole.guild.id)) return false;
+  const botMember = newRole.guild.members.me || await newRole.guild.members.fetchMe().catch(() => null);
+  if (!botMember?.roles?.cache?.has(newRole.id)) return false;
+  const before = BigInt(oldRole.permissions.bitfield);
+  const after = BigInt(newRole.permissions.bitfield);
+  const removed = before & ~after;
+  if (removed === 0n) return false;
+  if (!hasPermission(botMember.permissions, PermissionFlagsBits.ViewAuditLog)) {
+    console.warn('[Samson] Cannot attribute role permission change: missing View Audit Log.');
+    return false;
+  }
+  try {
+    const logs = await newRole.guild.fetchAuditLogs({ type: AuditLogEvent.RoleUpdate, limit: 10 });
+    const entry = logs.entries.find(item =>
+      item.targetId === newRole.id &&
+      (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID) &&
+      Date.now() - item.createdTimestamp < 30_000
+    );
+    if (!entry) return false;
+    await ensureSamsonSchema();
+    await db.query(
+      'INSERT INTO samson_permission_changes(guild_id,role_id,actor_id,removed_permissions,before_permissions,after_permissions) VALUES($1,$2,$3,$4,$5,$6)',
+      [newRole.guild.id,newRole.id,TARGET_USER_ID,removed.toString(),before.toString(),after.toString()]
+    );
+    console.warn('[Samson] Recorded permission removal from an NRR-assigned role; no other roles were modified.', { guildId:newRole.guild.id, roleId:newRole.id, removed:removed.toString() });
+    return true;
+  } catch (error) {
+    console.error('[Samson] Could not record role permission change:', error);
+    return false;
+  }
+}
+
 async function onWebhooksUpdate(channel) {
   await removeTargetWebhooks(channel);
 }
@@ -313,4 +415,4 @@ async function onMessage(message) {
   return true;
 }
 
-module.exports = { command, handleCommand, handleInteraction, onMessage, onWebhooksUpdate, onMemberUpdate };
+module.exports = { command, handleCommand, handleInteraction, onMessage, onWebhooksUpdate, onMemberUpdate, onRoleUpdate };

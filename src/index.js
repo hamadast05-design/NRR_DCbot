@@ -163,6 +163,10 @@ client.on(Events.GuildMemberRemove, async member => {
   await boosterPerks.onMemberRemove(member).catch(error => console.error('Booster perk member cleanup failed:', error));
 });
 
+client.on(Events.GuildRoleUpdate, async (oldRole, newRole) => {
+  await crustMode.onRoleUpdate(oldRole, newRole).catch(error => console.error('[Samson] Role permission monitor failed:', error));
+});
+
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   await crustMode.onMemberUpdate(oldMember, newMember).catch(error => console.error('[CrustMode] Timeout restoration failed:', error));
   await boosterPerks.onMemberUpdate(oldMember, newMember).catch(error => console.error('Booster perk boost-session update failed:', error));
