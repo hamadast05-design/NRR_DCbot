@@ -184,6 +184,10 @@ async function publish(i) {
 }
 async function handleInteraction(i) {
   if (!i.customId?.startsWith(PREFIX)) return false;
+  if (!i.inGuild?.() || !i.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+    if (i.isRepliable()) await i.reply({ content: '❌ Only server administrators can manage giveaways.', ephemeral: true }).catch(() => {});
+    return true;
+  }
   if (i.isButton()) {
     const action = i.customId.slice(PREFIX.length);
     if (action === 'start') return start(i);
