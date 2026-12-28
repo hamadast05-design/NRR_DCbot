@@ -492,7 +492,8 @@ async function saveSetting(interaction, id, key) {
     const oldMessage = await oldChannel?.messages.fetch(giveaway.message_id).catch(() => null);
     if (key === 'channel_id' && updated.channel_id !== giveaway.channel_id) {
       const newChannel = await interaction.client.channels.fetch(updated.channel_id).catch(() => null);
-      if (!newChannel?.isTextBased() || !newChannel.permissionsFor(interaction.guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+      if (!newChannel?.isTextBased() || newChannel.guildId !== interaction.guildId ||
+          !newChannel.permissionsFor(interaction.guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
         await db.updateGiveaway(id, interaction.guildId, { channel_id: giveaway.channel_id });
         return interaction.reply({ content: '❌ I cannot publish in that channel. The original channel was restored.', ephemeral: true });
       }
