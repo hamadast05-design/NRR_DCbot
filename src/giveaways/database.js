@@ -190,13 +190,16 @@ async function completeGiveaway(id, winnerIds) {
   return result.rows[0] || null;
 }
 
-async function stageReroll(id, guildId, winnerIds) {
+async function stageReroll(id, guildId, winnerIds, excludedUserIds = []) {
   const result = await db.query(`
     UPDATE nrr_giveaways
-    SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingRerollIds}', $3::jsonb, TRUE)
+    SET settings = jsonb_set(
+      jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingRerollIds}', $3::jsonb, TRUE),
+      '{rerollHistory}', $4::jsonb, TRUE
+    )
     WHERE id = $1 AND guild_id = $2 AND status = 'ended'
     RETURNING *
-  `, [id, guildId, JSON.stringify(winnerIds)]);
+  `, [id, guildId, JSON.stringify(winnerIds), JSON.stringify([...new Set(excludedUserIds.map(String))])]);
   return result.rows[0] || null;
 }
 
