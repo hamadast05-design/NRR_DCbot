@@ -1,7 +1,7 @@
 const {
   PermissionFlagsBits, MessageFlags, ContainerBuilder, TextDisplayBuilder,
   SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder,
-  ButtonStyle, ChannelSelectMenuBuilder, ChannelType, RoleSelectMenuBuilder,
+  ButtonStyle, ChannelSelectMenuBuilder, ChannelType, RoleSelectMenuBuilder, SectionBuilder,
   MediaGalleryBuilder, MediaGalleryItemBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder,
 } = require('discord.js');
@@ -43,10 +43,9 @@ function createPanel(d) {
   ));
   panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
   const line = (label, value, id, icon = 'edit') => {
-    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + label + '**  ·  ' + value));
-    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + id).setEmoji(emoji(icon)).setStyle(ButtonStyle.Secondary)
-    ));
+    panel.addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + label + '**  ·  ' + value))
+      .setButtonAccessory(new ButtonBuilder().setCustomId(PREFIX + id).setEmoji(emoji(icon)).setStyle(ButtonStyle.Secondary)));
   };
   if (d.page === 'basics') {
     line('Prize', d.prize || 'Not set', 'text:prize', 'gift');
