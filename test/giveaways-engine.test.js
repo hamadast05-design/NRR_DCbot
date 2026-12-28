@@ -75,7 +75,7 @@ test('all 18 supplied giveaway emoji IDs are registered and unique', () => {
   assert.equal(values.length, 18);
   assert.equal(new Set(values.map(item => item.id)).size, 18);
   for (const item of values) {
-    assert.match(item.id, /^\\d{17,22}$/);
+    assert.match(item.id, /^\d{17,22}$/);
     assert.ok(item.name);
   }
 });
