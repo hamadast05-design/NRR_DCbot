@@ -164,7 +164,7 @@ function publicGiveawayPayload(giveaway) {
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(description))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'enter:' + giveaway.id).setLabel('Enter Giveaway').setEmoji('🎉').setStyle(ButtonStyle.Success)
+      new ButtonBuilder().setCustomId(PREFIX + 'enter:' + giveaway.id).setLabel('Enter Giveaway').setEmoji(emoji('ticket')).setStyle(ButtonStyle.Success)
     ))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
@@ -541,11 +541,12 @@ async function showSettingMenu(interaction, id) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Role fields accept comma-separated IDs; message templates support the placeholders shown in their editor.'));
   const keys = ['prize','winner_count','duration','entry_mode','channel_id','host_id','requiredRoles','requiredBoosts','dailyMessages','extraEntries','winnerRoleIds','announcementTemplate','winnerDmTemplate','imageUrl','color'];
   const labels = ['Prize','Winners','Duration','Entry mode','Channel','Host','Required roles','Server boosts','Daily messages','Extra entries','Winner roles','Create message','Winner DM','Image URL','Color'];
+  const icons = ['gift','trophy','clock','ticket','channel','user','eligibility','eligibility','message','sliders','trophy','message','message','palette','palette'];
   for (let i=0;i<keys.length;i+=5) {
     const row = new ActionRowBuilder();
     for (let j=i;j<Math.min(i+5,keys.length);j++) {
       row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'setting:' + id + ':' + keys[j])
-        .setLabel(labels[j]).setEmoji(emoji('edit')).setStyle(ButtonStyle.Secondary));
+        .setLabel(labels[j]).setEmoji(emoji(icons[j])).setStyle(ButtonStyle.Secondary));
     }
     panel.addActionRowComponents(row);
   }
@@ -640,7 +641,7 @@ async function confirmParticipantRemoval(interaction, id, userId) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## Remove Participant?'))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('Remove <@' + userId + '> from giveaway #' + id + '? This cannot be undone.'))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'remove_confirm:' + id + ':' + userId).setLabel('Confirm Removal').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(PREFIX + 'remove_confirm:' + id + ':' + userId).setLabel('Confirm Removal').setEmoji(emoji('trash')).setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(PREFIX + 'participants:' + id).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
     ));
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
