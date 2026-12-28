@@ -34,6 +34,11 @@ jobs:
             MediaGalleryItemBuilder,
             SeparatorBuilder,
             StringSelectMenuBuilder,
+            ChannelSelectMenuBuilder,
+            RoleSelectMenuBuilder,
+            SectionBuilder,
+            FileUploadBuilder,
+            ChannelType,
             TextDisplayBuilder,
             SlashCommandBuilder
           } = require('discord.js');
@@ -57,7 +62,16 @@ jobs:
             new MediaGalleryItemBuilder().setURL('https://example.com/giveaway.png').setDescription('Giveaway prize')
           );
           if (!gallery.toJSON().items?.length) throw new Error('Media gallery builder is unavailable.');
-          console.log('Components V2 builders, media gallery, and slash command builder verified.');
+          const section = new SectionBuilder()
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent('Prize'))
+            .setButtonAccessory({ toJSON: () => ({ type: 2, style: 2, custom_id: 'giveaway:edit', emoji: { name: '✏️' } }) });
+          if (!section.toJSON().accessory) throw new Error('Section button accessory is unavailable.');
+          const channelSelect = new ChannelSelectMenuBuilder().setCustomId('giveaway:channel')
+            .setChannelTypes(ChannelType.GuildText).setMinValues(1).setMaxValues(1);
+          const roleSelect = new RoleSelectMenuBuilder().setCustomId('giveaway:roles').setMinValues(0).setMaxValues(10);
+          const upload = new FileUploadBuilder().setCustomId('giveaway:image').setMinValues(1).setMaxValues(1);
+          if (!channelSelect.toJSON() || !roleSelect.toJSON() || !upload.toJSON()) throw new Error('Giveaway native selectors or upload component are unavailable.');
+          console.log('Components V2 builders, media gallery, section accessories, native selectors, file upload, and slash command builder verified.');
           NODE
 
       - name: Run giveaway unit tests
