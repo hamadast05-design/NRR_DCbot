@@ -164,6 +164,7 @@ client.on(Events.GuildMemberRemove, async member => {
 });
 
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
+  await crustMode.onMemberUpdate(oldMember, newMember).catch(error => console.error('[CrustMode] Timeout restoration failed:', error));
   await boosterPerks.onMemberUpdate(oldMember, newMember).catch(error => console.error('Booster perk boost-session update failed:', error));
   try { await unverifiedRole.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[UnverifiedRole] Member update handler failed:', error); }
 });
