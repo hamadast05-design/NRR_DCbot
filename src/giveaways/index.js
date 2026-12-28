@@ -278,9 +278,15 @@ async function endGiveaway(client, id, force = false) {
   if (!giveaway) return false;
   try {
     const entries = await db.getEntries(id);
-    const winnerIds = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode);
-    const completed = await db.completeGiveaway(id, winnerIds);
-    if (!completed) return false;
+    let winnerIds = Array.isArray(giveaway.settings?.pendingWinnerIds)
+      ? giveaway.settings.pendingWinnerIds
+      : null;
+
+    if (!winnerIds) {
+      winnerIds = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode);
+      const saved = await db.setPendingWinners(id, winnerIds);
+      if (!saved) throw new Error('Could not persist the selected winners before publishing the result.');
+    }
 
     const channel = await client.channels.fetch(giveaway.channel_id).catch(() => null);
     const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
@@ -289,12 +295,27 @@ async function endGiveaway(client, id, force = false) {
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
       .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-        '**Prize**\n# ' + giveaway.prize +
-        '\n\n**Winner(s):** ' + winnerText +
-        '\n**Participants:** ' + entries.length
+        '**Prize**\\n# ' + giveaway.prize +
+        '\\n\\n**Winner(s):** ' + winnerText +
+        '\\n**Participants:** ' + entries.length
       ))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
-    if (message) await message.edit({ components: [endedPanel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } }).catch(error => console.error('[Giveaways] Public result edit failed:', error));
+
+    // Keep the database in "ending" until the public result is successfully
+    // updated. A failed Discord edit can then retry with the same persisted winners.
+    if (message) {
+      await message.edit({
+        components: [endedPanel],
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
+      });
+    } else {
+      console.warn('[Giveaways] Public message unavailable for #' + id + '; completing the stored result anyway.');
+    }
+
+    const completed = await db.completeGiveaway(id, winnerIds);
+    if (!completed) throw new Error('Giveaway result could not be committed after publication.');
+
     for (const userId of winnerIds) {
       const user = await client.users.fetch(userId).catch(() => null);
       if (user) await user.send('🎉 Congratulations! You won **' + giveaway.prize + '** in an NRR giveaway.').catch(() => {});
