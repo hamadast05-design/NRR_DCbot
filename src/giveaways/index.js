@@ -295,9 +295,9 @@ async function endGiveaway(client, id, force = false) {
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
       .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-        '**Prize**\\n# ' + giveaway.prize +
-        '\\n\\n**Winner(s):** ' + winnerText +
-        '\\n**Participants:** ' + entries.length
+        '**Prize**\n# ' + giveaway.prize +
+        '\n\n**Winner(s):** ' + winnerText +
+        '\n**Participants:** ' + entries.length
       ))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
 
