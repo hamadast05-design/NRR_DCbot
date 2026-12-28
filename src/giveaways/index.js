@@ -621,7 +621,7 @@ async function saveSetting(interaction, id, key) {
   return interaction.reply({ content: '✅ Updated **' + definition.label + '** for giveaway #' + id + '.', ephemeral: true });
 }
 
-async function showSettingMenu(interaction, id) {
+async function showSettingMenu(interaction, id, selectedGroup = 'basics') {
   const giveaway = await db.getGiveaway(id, interaction.guildId);
   if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
   const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
@@ -630,44 +630,46 @@ async function showSettingMenu(interaction, id) {
 
   const groups = [
     {
-      title: 'BASICS',
+      key: 'basics', title: 'BASICS',
       keys: ['prize','winner_count','duration','entry_mode','channel_id','host_id'],
       labels: ['Prize','Winners','Duration','Entry mode','Channel','Host'],
       icons: ['gift','trophy','clock','ticket','channel','user'],
     },
     {
-      title: 'ELIGIBILITY',
+      key: 'eligibility', title: 'ELIGIBILITY',
       keys: ['requiredRoles','requiredBoosts','dailyMessages','extraEntries'],
       labels: ['Required roles','Server boosts','Daily messages','Extra entries'],
       icons: ['eligibility','eligibility','message','sliders'],
     },
     {
-      title: 'REWARDS & MESSAGES',
+      key: 'rewards', title: 'REWARDS & MESSAGES',
       keys: ['winnerRoleIds','announcementTemplate','winnerDmTemplate'],
       labels: ['Winner roles','Create message','Winner DM'],
       icons: ['trophy','message','message'],
     },
     {
-      title: 'APPEARANCE',
+      key: 'appearance', title: 'APPEARANCE',
       keys: ['imageUrl','color'],
       labels: ['Image URL','Color'],
       icons: ['palette','palette'],
     },
   ];
 
-  for (const group of groups) {
-    panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.title + '**'));
-    for (let j = 0; j < group.keys.length; j++) {
-      const key = group.keys[j];
-      const section = new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.labels[j] + '**'))
-        .setButtonAccessory(new ButtonBuilder()
-          .setCustomId(PREFIX + 'setting:' + id + ':' + key)
-          .setEmoji(emoji(group.icons[j]))
-          .setStyle(ButtonStyle.Secondary));
-      panel.addSectionComponents(section);
-    }
+  const selected = groups.find(group => group.key === selectedGroup) || groups[0];
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    ...groups.map(group => new ButtonBuilder()
+      .setCustomId(PREFIX + 'editgroup:' + id + ':' + group.key)
+      .setLabel(group.title).setStyle(group.key === selected.key ? ButtonStyle.Primary : ButtonStyle.Secondary))
+  ));
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  for (let j = 0; j < selected.keys.length; j++) {
+    const key = selected.keys[j];
+    panel.addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + selected.labels[j] + '**'))
+      .setButtonAccessory(new ButtonBuilder()
+        .setCustomId(PREFIX + 'setting:' + id + ':' + key)
+        .setEmoji(emoji(selected.icons[j]))
+        .setStyle(ButtonStyle.Secondary)));
   }
   panel.addActionRowComponents(new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
@@ -769,11 +771,13 @@ async function confirmParticipantRemoval(interaction, id, userId) {
 async function handleInteraction(interaction) {
   if (await creation.handleInteraction(interaction)) return true;
   if (interaction.isChannelSelectMenu() && interaction.customId.startsWith(PREFIX + 'native_setting:')) {
+    if (!(await requireAdmin(interaction))) return;
     const [, id, key] = interaction.customId.slice((PREFIX + 'native_setting:').length).split(':');
     if (key !== 'channel_id') return interaction.reply({ content: '❌ Invalid selector.', ephemeral: true });
     return saveNativeSetting(interaction, id, key, interaction.values);
   }
   if (interaction.isRoleSelectMenu() && interaction.customId.startsWith(PREFIX + 'native_setting:')) {
+    if (!(await requireAdmin(interaction))) return;
     const [, id, key] = interaction.customId.slice((PREFIX + 'native_setting:').length).split(':');
     if (!['requiredRoles','winnerRoleIds'].includes(key)) return interaction.reply({ content: '❌ Invalid selector.', ephemeral: true });
     return saveNativeSetting(interaction, id, key, interaction.values);
@@ -825,6 +829,8 @@ async function handleInteraction(interaction) {
     if (detailMatch) return renderDetail(interaction, detailMatch[1], true);
     const editMatch = action.match(/^edit:(\d+)$/);
     if (editMatch) return showSettingMenu(interaction, editMatch[1]);
+    const editGroupMatch = action.match(/^editgroup:(\d+):(basics|eligibility|rewards|appearance)$/);
+    if (editGroupMatch) return showSettingMenu(interaction, editGroupMatch[1], editGroupMatch[2]);
     const settingMatch = action.match(/^setting:(\d+):([A-Za-z]+)$/);
     if (settingMatch) return openSettingModal(interaction, settingMatch[1], settingMatch[2]);
     const participantsMatch = action.match(/^participants:(\d+)$/);
