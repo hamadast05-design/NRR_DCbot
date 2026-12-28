@@ -9,6 +9,7 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
   ModalBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -604,10 +605,21 @@ async function showParticipants(interaction, id) {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(entries.length
       ? entries.map((entry,index) => (index+1)+'. <@'+entry.user_id+'> · '+entry.entry_count+' entr'+(entry.entry_count===1?'y':'ies')).join('\n')
       : 'No participants yet.'));
-  const row = new ActionRowBuilder();
-  if (entries.length && giveaway.status === 'active') row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'remove_entry:' + id).setLabel('Remove participant').setStyle(ButtonStyle.Danger));
-  row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
-  panel.addActionRowComponents(row);
+  if (entries.length && giveaway.status === 'active') {
+    const picker = new StringSelectMenuBuilder()
+      .setCustomId(PREFIX + 'participant_select:' + id)
+      .setPlaceholder('Select a participant to remove')
+      .setMinValues(1).setMaxValues(1)
+      .addOptions(entries.map(entry => ({
+        label: entry.user_id,
+        value: entry.user_id,
+        description: entry.entry_count + ' weighted entr' + (entry.entry_count === 1 ? 'y' : 'ies'),
+      })));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(picker));
+  }
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
+  ));
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
@@ -617,6 +629,21 @@ async function openRemoveParticipantModal(interaction, id) {
     .setCustomId('user_id').setLabel('Participant user ID').setStyle(TextInputStyle.Short)
     .setPlaceholder('Discord user ID').setMaxLength(22).setRequired(true)));
   return interaction.showModal(modal);
+}
+
+async function confirmParticipantRemoval(interaction, id, userId) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway || giveaway.status !== 'active') {
+    return interaction.update({ content: '❌ This giveaway is no longer active.', components: [], flags: MessageFlags.Ephemeral });
+  }
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## Remove Participant?'))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Remove <@' + userId + '> from giveaway #' + id + '? This cannot be undone.'))
+    .addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(PREFIX + 'remove_confirm:' + id + ':' + userId).setLabel('Confirm Removal').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setCustomId(PREFIX + 'participants:' + id).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
+    ));
+  return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
 async function handleInteraction(interaction) {
@@ -630,6 +657,13 @@ async function handleInteraction(interaction) {
     if (!id || !key) return interaction.reply({ content: '❌ Invalid setting request.', ephemeral: true });
     if (!(await requireAdmin(interaction))) return;
     return saveSetting(interaction, id, key);
+  }
+  if (interaction.isStringSelectMenu() && interaction.customId.startsWith(PREFIX + 'participant_select:')) {
+    if (!(await requireAdmin(interaction))) return;
+    const id = interaction.customId.slice((PREFIX + 'participant_select:').length);
+    const userId = interaction.values[0];
+    if (!/^\\d{1,20}$/.test(id) || !/^\\d{17,22}$/.test(userId)) return interaction.reply({ content: '❌ Invalid participant selection.', ephemeral: true });
+    return confirmParticipantRemoval(interaction, id, userId);
   }
   if (interaction.isModalSubmit() && interaction.customId.startsWith(PREFIX + 'remove_submit:')) {
     if (!(await requireAdmin(interaction))) return;
@@ -661,6 +695,15 @@ async function handleInteraction(interaction) {
     if (participantsMatch) return showParticipants(interaction, participantsMatch[1]);
     const removeMatch = action.match(/^remove_entry:(\d+)$/);
     if (removeMatch) return openRemoveParticipantModal(interaction, removeMatch[1]);
+    const removeConfirmMatch = action.match(/^remove_confirm:(\d+):(\d{17,22})$/);
+    if (removeConfirmMatch) {
+      const giveaway = await db.getGiveaway(removeConfirmMatch[1], interaction.guildId);
+      if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer active.', ephemeral: true });
+      const removed = await db.removeEntry(removeConfirmMatch[1], removeConfirmMatch[2]);
+      if (!removed) return interaction.reply({ content: '❌ That participant was not found.', ephemeral: true });
+      await db.recordAudit(removeConfirmMatch[1], interaction.guildId, interaction.user.id, 'participant_removed', { userId: removeConfirmMatch[2] });
+      return showParticipants(interaction, removeConfirmMatch[1]);
+    }
     const endMatch = action.match(/^end:(\d+)$/);
     if (endMatch) {
       await interaction.deferUpdate();
