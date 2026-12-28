@@ -268,6 +268,8 @@ async function handleEntry(interaction, giveawayId) {
     return interaction.reply({ content: '❌ This giveaway requires the server to have at least ' + requiredBoosts + ' boosts.', ephemeral: true });
   }
   const dailyMessages = Number(settings.dailyMessages) || 0;
+  const needsActivityCheck = dailyMessages > 0;
+  if (needsActivityCheck) await interaction.deferReply({ ephemeral: true });
   if (dailyMessages > 0) {
     let eligible = false;
     try {
@@ -279,16 +281,17 @@ async function handleEntry(interaction, giveawayId) {
         guildId: config.guildId, userId: interaction.user.id,
         code: error?.code, message: error?.message,
       });
-      return interaction.reply({ content: '❌ Daily-message eligibility is temporarily unavailable. Please contact staff and try again later.', ephemeral: true });
+      return interaction.editReply({ content: '❌ Daily-message eligibility is temporarily unavailable. Please contact staff and try again later.' });
     }
     if (!eligible) {
-      return interaction.reply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.', ephemeral: true });
+      return interaction.editReply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.' });
     }
   }
   const extraEntries = Math.max(1, Math.min(10000, Number(settings.extraEntries) || 1));
   const saved = await db.addEntry(giveawayId, interaction.guildId, interaction.user.id, extraEntries);
   if (!saved) return interaction.reply({ content: '❌ This giveaway has just closed. Please try again if you believe this is an error.', ephemeral: true });
-  return interaction.reply({ content: '🎉 Your entry has been recorded for **' + giveaway.prize + '**!', ephemeral: true });
+  const success = { content: '🎉 Your entry has been recorded for **' + giveaway.prize + '**!' };
+  return needsActivityCheck ? interaction.editReply(success) : interaction.reply({ ...success, ephemeral: true });
 }
 
 async function endGiveaway(client, id, force = false) {
