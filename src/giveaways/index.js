@@ -10,6 +10,8 @@ const {
   ButtonBuilder,
   ButtonStyle,
   ModalBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
   TextInputBuilder,
   TextInputStyle,
 } = require('discord.js');
@@ -148,22 +150,34 @@ async function openCreateModal(interaction) {
 
 function publicGiveawayPayload(giveaway) {
   const end = Math.floor(new Date(giveaway.ends_at).getTime() / 1000);
-  const panel = new ContainerBuilder().setAccentColor(0xf28c28)
+  const settings = giveaway.settings || {};
+  const color = /^#[0-9a-fA-F]{6}$/.test(settings.color || '')
+    ? parseInt(settings.color.slice(1), 16)
+    : 0xf28c28;
+  const template = settings.announcementTemplate ||
+    '**Prize**\\n# {prize}\\n\\n**Host:** {host}\\n**Winners:** {winners}\\n**Ends:** {ends}\\n\\nClick below to enter!';
+  const description = String(template)
+    .replaceAll('{prize}', giveaway.prize)
+    .replaceAll('{host}', '<@' + giveaway.host_id + '>')
+    .replaceAll('{winners}', String(giveaway.winner_count))
+    .replaceAll('{ends}', '<t:' + end + ':R>');
+  const panel = new ContainerBuilder().setAccentColor(color)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🎉 GIVEAWAY'))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      '**Prize**\n# ' + giveaway.prize +
-      '\n\n**Host:** <@' + giveaway.host_id + '>' +
-      '\n**Winners:** ' + giveaway.winner_count +
-      '\n**Ends:** <t:' + end + ':R> (<t:' + end + ':f>)' +
-      '\n\nClick below to enter!'
-    ))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(description))
     .addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(PREFIX + 'enter:' + giveaway.id).setLabel('Enter Giveaway').setEmoji('🎉').setStyle(ButtonStyle.Success)
     ))
     .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
-  return { components: [panel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
+  const components = [panel];
+  if (typeof settings.imageUrl === 'string' && /^https:\/\//i.test(settings.imageUrl)) {
+    const gallery = new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder().setURL(settings.imageUrl).setDescription('Giveaway prize image')
+    );
+    components.splice(1, 0, gallery);
+  }
+  return { components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
 async function createFromModal(interaction) {
