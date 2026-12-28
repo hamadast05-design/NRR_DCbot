@@ -500,7 +500,7 @@ async function saveSetting(interaction, id, key) {
   const updated = await db.updateGiveaway(id, interaction.guildId, patch);
   if (!updated) return interaction.reply({ content: '❌ The giveaway could not be updated.', ephemeral: true });
 
-  if (['prize','winner_count','channel_id','host_id','duration'].includes(key)) {
+  if (['prize','winner_count','channel_id','host_id','duration','announcementTemplate','imageUrl','color'].includes(key)) {
     const oldChannel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
     const oldMessage = await oldChannel?.messages.fetch(giveaway.message_id).catch(() => null);
     if (key === 'channel_id' && updated.channel_id !== giveaway.channel_id) {
