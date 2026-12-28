@@ -152,7 +152,7 @@ function publicGiveawayPayload(giveaway) {
     ? parseInt(settings.color.slice(1), 16)
     : 0xf28c28;
   const template = settings.announcementTemplate ||
-    '**Prize**\\n# {prize}\\n\\n**Host:** {host}\\n**Winners:** {winners}\\n**Ends:** {ends}\\n\\nClick below to enter!';
+    '**Prize**\n# {prize}\n\n**Host:** {host}\n**Winners:** {winners}\n**Ends:** {ends}\n\nClick below to enter!';
   const description = String(template)
     .replaceAll('{prize}', giveaway.prize)
     .replaceAll('{host}', '<@' + giveaway.host_id + '>')
