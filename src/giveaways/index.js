@@ -16,6 +16,7 @@ const {
 const db = require('./database');
 const sql = require('../db');
 const engine = require('./engine');
+const { config } = require('../config');
 
 const PREFIX = 'nrr_giveaway:';
 const command = new SlashCommandBuilder()
@@ -130,6 +131,10 @@ async function openCreateModal(interaction) {
     new ActionRowBuilder().addComponents(new TextInputBuilder()
       .setCustomId('entry_mode').setLabel('Entry mode: weighted or unique').setStyle(TextInputStyle.Short)
       .setPlaceholder('weighted or unique').setMaxLength(10).setValue('weighted').setRequired(true)),
+    new ActionRowBuilder().addComponents(new TextInputBuilder()
+      .setCustomId('eligibility').setLabel('Eligibility settings (JSON)').setStyle(TextInputStyle.Paragraph)
+      .setPlaceholder('{"requiredRoles":[],"requiredBoosts":0,"dailyMessages":0,"extraEntries":1}')
+      .setMaxLength(1000).setRequired(false)),
   );
   return interaction.showModal(modal);
 }
@@ -160,6 +165,24 @@ async function createFromModal(interaction) {
   const durationText = interaction.fields.getTextInputValue('duration').trim();
   const winnersText = interaction.fields.getTextInputValue('winners').trim();
   const entryMode = interaction.fields.getTextInputValue('entry_mode').trim().toLowerCase();
+  const eligibilityText = interaction.fields.getTextInputValue('eligibility').trim();
+  let eligibility = { requiredRoles: [], requiredBoosts: 0, dailyMessages: 0, extraEntries: 1 };
+  if (eligibilityText) {
+    try {
+      const parsed = JSON.parse(eligibilityText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
+      eligibility = { ...eligibility, ...parsed };
+      if (!Array.isArray(eligibility.requiredRoles) ||
+          eligibility.requiredRoles.some(id => typeof id !== 'string' || !/^\d{17,22}$/.test(id)) ||
+          !Number.isInteger(eligibility.requiredBoosts) || eligibility.requiredBoosts < 0 || eligibility.requiredBoosts > 100 ||
+          !Number.isInteger(eligibility.dailyMessages) || eligibility.dailyMessages < 0 || eligibility.dailyMessages > 100000 ||
+          !Number.isInteger(eligibility.extraEntries) || eligibility.extraEntries < 1 || eligibility.extraEntries > 10000) {
+        throw new Error();
+      }
+    } catch {
+      return interaction.reply({ content: '❌ Eligibility JSON is invalid. Use requiredRoles (array of role IDs), requiredBoosts, dailyMessages, and extraEntries as whole numbers.', ephemeral: true });
+    }
+  }
   const winnerCount = Number(winnersText);
   if (!prize || !Number.isInteger(winnerCount) || winnerCount < 1 || winnerCount > 100 || !['weighted', 'unique'].includes(entryMode)) {
     return interaction.reply({ content: '❌ Enter a prize, a whole-number winner count between 1 and 100, and an entry mode of weighted or unique.', ephemeral: true });
@@ -186,7 +209,7 @@ async function createFromModal(interaction) {
       endsAt,
       entryMode,
       createdBy: interaction.user.id,
-      settings: { announcementTemplate: null, winnerDmTemplate: null, endingTemplate: null },
+      settings: { announcementTemplate: null, winnerDmTemplate: null, endingTemplate: null, ...eligibility },
     });
     const message = await channel.send(publicGiveawayPayload(giveaway));
     await db.setGiveawayMessage(giveaway.id, message.id);
@@ -207,7 +230,27 @@ async function handleEntry(interaction, giveawayId) {
     return interaction.reply({ content: '❌ This giveaway is no longer accepting entries.', ephemeral: true });
   }
   if (interaction.user.bot) return interaction.reply({ content: 'Bots cannot enter giveaways.', ephemeral: true });
-  const saved = await db.addEntry(giveawayId, interaction.guildId, interaction.user.id, 1);
+  const settings = giveaway.settings || {};
+  const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+  if (!member) return interaction.reply({ content: '❌ I could not verify your membership.', ephemeral: true });
+  const requiredRoles = Array.isArray(settings.requiredRoles) ? settings.requiredRoles : [];
+  const missingRoles = requiredRoles.filter(roleId => !member.roles.cache.has(roleId));
+  if (missingRoles.length) return interaction.reply({ content: '❌ You do not meet this giveaway’s required-role eligibility.', ephemeral: true });
+  const requiredBoosts = Number(settings.requiredBoosts) || 0;
+  const boostCount = member.premiumSince ? 1 : 0;
+  if (boostCount < requiredBoosts) return interaction.reply({ content: '❌ This giveaway requires a server boost to enter.', ephemeral: true });
+  const dailyMessages = Number(settings.dailyMessages) || 0;
+  if (dailyMessages > 0) {
+    const activity = await sql.query(`
+      SELECT COUNT(*)::int AS count FROM nrr_message_activity
+      WHERE guild_id = $1 AND user_id = $2 AND created_at >= NOW() - INTERVAL '24 hours'
+    `, [config.guildId, interaction.user.id]);
+    if (Number(activity.rows[0]?.count || 0) < dailyMessages) {
+      return interaction.reply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.', ephemeral: true });
+    }
+  }
+  const extraEntries = Math.max(1, Math.min(10000, Number(settings.extraEntries) || 1));
+  const saved = await db.addEntry(giveawayId, interaction.guildId, interaction.user.id, extraEntries);
   if (!saved) return interaction.reply({ content: '❌ This giveaway has just closed. Please try again if you believe this is an error.', ephemeral: true });
   return interaction.reply({ content: '🎉 Your entry has been recorded for **' + giveaway.prize + '**!', ephemeral: true });
 }
