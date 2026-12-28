@@ -28,6 +28,7 @@ jobs:
           node <<'NODE'
           const {
             ActionRowBuilder,
+            ButtonBuilder,
             ContainerBuilder,
             MessageFlags,
             MediaGalleryBuilder,
@@ -64,7 +65,7 @@ jobs:
           if (!gallery.toJSON().items?.length) throw new Error('Media gallery builder is unavailable.');
           const section = new SectionBuilder()
             .addTextDisplayComponents(new TextDisplayBuilder().setContent('Prize'))
-            .setButtonAccessory({ toJSON: () => ({ type: 2, style: 2, custom_id: 'giveaway:edit', emoji: { name: '✏️' } }) });
+            .setButtonAccessory(new ButtonBuilder().setCustomId('giveaway:edit').setEmoji('✏️').setStyle(2));
           if (!section.toJSON().accessory) throw new Error('Section button accessory is unavailable.');
           const channelSelect = new ChannelSelectMenuBuilder().setCustomId('giveaway:channel')
             .setChannelTypes(ChannelType.GuildText).setMinValues(1).setMaxValues(1);
