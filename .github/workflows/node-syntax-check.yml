@@ -53,6 +53,9 @@ jobs:
           console.log('Components V2 builders and slash command builder verified.');
           NODE
 
+      - name: Run giveaway unit tests
+        run: node --test
+
       - name: Verify Santa Gift interactive reveal
         run: |
           node <<'NODE'
