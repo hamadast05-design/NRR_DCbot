@@ -22,6 +22,7 @@ const engine = require('./engine');
 const eligibility = require('./eligibility');
 const { config } = require('../config');
 const emojis = require('./emojis');
+const creation = require('./creation');
 const emoji = key => ({ id: emojis[key].id, name: emojis[key].name });
 
 const PREFIX = 'nrr_giveaway:';
@@ -63,7 +64,7 @@ function dashboardContainer(page, data = {}) {
       '\n**Completed:** ' + (data.ended ?? 0)
     ));
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'create').setLabel('Create Giveaway').setEmoji(emoji('gift')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(PREFIX + 'create:start').setLabel('Create Giveaway').setEmoji(emoji('gift')).setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Active Giveaways').setEmoji(emoji('ticket')).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(PREFIX + 'history').setLabel('History').setEmoji(emoji('people')).setStyle(ButtonStyle.Secondary),
     ));
@@ -263,9 +264,18 @@ async function handleEntry(interaction, giveawayId) {
   }
   const dailyMessages = Number(settings.dailyMessages) || 0;
   if (dailyMessages > 0) {
-    const eligible = await eligibility.meetsDailyMessageRequirement(
-      sql.query.bind(sql), config.guildId, interaction.user.id, dailyMessages
-    );
+    let eligible = false;
+    try {
+      eligible = await eligibility.meetsDailyMessageRequirement(
+        sql.query.bind(sql), config.guildId, interaction.user.id, dailyMessages
+      );
+    } catch (error) {
+      console.error('[Giveaways] Daily-message eligibility query failed:', {
+        guildId: config.guildId, userId: interaction.user.id,
+        code: error?.code, message: error?.message,
+      });
+      return interaction.reply({ content: '❌ Daily-message eligibility is temporarily unavailable. Please contact staff and try again later.', ephemeral: true });
+    }
     if (!eligible) {
       return interaction.reply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.', ephemeral: true });
     }
@@ -681,6 +691,7 @@ async function confirmParticipantRemoval(interaction, id, userId) {
 }
 
 async function handleInteraction(interaction) {
+  if (await creation.handleInteraction(interaction)) return true;
   if (interaction.isChatInputCommand() && interaction.commandName === 'giveaway') {
     if (!interaction.inGuild() || !(await requireAdmin(interaction))) return;
     return render(interaction, 'home');
