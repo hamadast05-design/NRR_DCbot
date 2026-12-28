@@ -5,7 +5,7 @@ const pending = new Set();
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function findRoVerNicknameChange(guild, memberId, expectedNickname, eventTimestamp) {
+async function findRoVerNicknameChange(guild, memberId, previousNickname, expectedNickname, eventTimestamp) {
   const me = guild.members.me;
   if (!me?.permissions.has(PermissionFlagsBits.ViewAuditLog)) {
     console.warn('[RoVerNicknameGuard] Missing View Audit Log permission; cannot verify nickname editor.');
@@ -18,7 +18,7 @@ async function findRoVerNicknameChange(guild, memberId, expectedNickname, eventT
     const match = logs.entries.find(entry => {
       if (entry.target?.id !== memberId || entry.executor?.id !== ROVER_BOT_ID) return false;
       if (Math.abs(entry.createdTimestamp - eventTimestamp) > 15000) return false;
-      return entry.changes?.some(change => change.key === 'nick' && change.new === expectedNickname);
+      return entry.changes?.some(change => change.key === 'nick' && change.old === previousNickname && change.new === expectedNickname);
     });
     if (match) return true;
   }
@@ -39,7 +39,7 @@ async function onMemberUpdate(oldMember, newMember) {
   pending.add(newMember.id);
   try {
     const eventTimestamp = Date.now();
-    const confirmed = await findRoVerNicknameChange(guild, newMember.id, newMember.nickname, eventTimestamp);
+    const confirmed = await findRoVerNicknameChange(guild, newMember.id, oldMember.nickname, newMember.nickname, eventTimestamp);
     if (!confirmed) return;
 
     const current = await guild.members.fetch(newMember.id).catch(() => null);
