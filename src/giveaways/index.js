@@ -643,7 +643,7 @@ async function confirmParticipantRemoval(interaction, id, userId) {
       new ButtonBuilder().setCustomId(PREFIX + 'remove_confirm:' + id + ':' + userId).setLabel('Confirm Removal').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(PREFIX + 'participants:' + id).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
     ));
-  return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
+  return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
 }
 
 async function handleInteraction(interaction) {
