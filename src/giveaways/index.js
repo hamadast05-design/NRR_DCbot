@@ -546,9 +546,13 @@ async function rerollGiveaway(interaction, id) {
     ? giveaway.settings.pendingRerollIds
     : null;
   if (!winners) {
-    winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, giveaway.winners || []);
-    if (!winners.length) return interaction.reply({ content: '❌ No eligible non-winning participants remain to reroll.', ephemeral: true });
-    const staged = await db.stageReroll(id, interaction.guildId, winners);
+    const excluded = [...new Set([
+      ...(giveaway.winners || []),
+      ...(Array.isArray(giveaway.settings?.rerollHistory) ? giveaway.settings.rerollHistory : []),
+    ].map(String))];
+    winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, excluded);
+    if (!winners.length) return interaction.reply({ content: '❌ No eligible participants remain after excluding all previous winners.', ephemeral: true });
+    const staged = await db.stageReroll(id, interaction.guildId, winners, excluded);
     if (!staged) return interaction.reply({ content: '❌ The reroll could not be prepared.', ephemeral: true });
   }
   const channel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
@@ -615,6 +619,7 @@ async function handleInteraction(interaction) {
     if (!/^\d{17,22}$/.test(id) || !/^\d{17,22}$/.test(userId)) return interaction.reply({ content: '❌ Invalid giveaway or user ID.', ephemeral: true });
     const giveaway = await db.getGiveaway(id, interaction.guildId);
     if (!giveaway) return interaction.reply({ content: '❌ Giveaway not found.', ephemeral: true });
+    if (giveaway.status !== 'active') return interaction.reply({ content: '❌ Participants can only be removed while a giveaway is active.', ephemeral: true });
     const removed = await db.removeEntry(id, userId);
     if (!removed) return interaction.reply({ content: '❌ That user is not an entrant in this giveaway.', ephemeral: true });
     await db.recordAudit(id, interaction.guildId, interaction.user.id, 'participant_removed', { userId });
