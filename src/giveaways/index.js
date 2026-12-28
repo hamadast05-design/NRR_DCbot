@@ -452,7 +452,7 @@ const SETTING_DEFINITIONS = {
   winnerRoleIds: { label: 'Winner role IDs (comma-separated)', type: 'roles', max: 1000 },
   announcementTemplate: { label: 'Giveaway announcement text', type: 'text', max: 1000 },
   winnerDmTemplate: { label: 'Winner DM text', type: 'text', max: 1000 },
-  imageUrl: { label: 'Image URL (https)', type: 'url', max: 500 },
+  imageUrl: { label: 'Prize image upload', type: 'url', max: 500 },
   color: { label: 'Accent color (hex, e.g. #5865F2)', type: 'color', max: 7 },
 };
 
@@ -547,6 +547,7 @@ async function saveUploadedImage(interaction, id) {
   const attachment = interaction.fields.getUploadedFiles('image')?.first();
   if (!attachment || !attachment.contentType?.startsWith('image/')) return interaction.reply({ content: '❌ Please upload a valid image file.', ephemeral: true });
   const updated = await db.updateGiveaway(id, interaction.guildId, { settings: { ...(giveaway.settings || {}), imageUrl: attachment.url } });
+  if (!updated) return interaction.reply({ content: '❌ The image could not be saved because the giveaway is no longer active.', ephemeral: true });
   const channel = await interaction.client.channels.fetch(updated.channel_id).catch(() => null);
   const message = await channel?.messages.fetch(updated.message_id).catch(() => null);
   if (message) await message.edit(publicGiveawayPayload(updated));
@@ -626,7 +627,7 @@ async function showSettingMenu(interaction, id, selectedGroup = 'basics') {
   if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
   const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⚙️ Edit Giveaway #' + id))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Role fields accept comma-separated IDs; message templates support the placeholders shown in their editor.'));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose a setting to edit. Channels and roles use Discord selectors; message templates support the placeholders shown in their editor.'));
 
   const groups = [
     {
