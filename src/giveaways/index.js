@@ -10,6 +10,11 @@ const {
   ButtonBuilder,
   ButtonStyle,
   StringSelectMenuBuilder,
+  ChannelSelectMenuBuilder,
+  RoleSelectMenuBuilder,
+  SectionBuilder,
+  FileUploadBuilder,
+  ChannelType,
   ModalBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -580,22 +585,20 @@ async function showSettingMenu(interaction, id) {
   for (const group of groups) {
     panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
     panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.title + '**'));
-    for (let i = 0; i < group.keys.length; i += 5) {
-      const row = new ActionRowBuilder();
-      for (let j = i; j < Math.min(i + 5, group.keys.length); j++) {
-        row.addComponents(new ButtonBuilder()
-          .setCustomId(PREFIX + 'setting:' + id + ':' + group.keys[j])
-          .setLabel(group.labels[j])
+    for (let j = 0; j < group.keys.length; j++) {
+      const key = group.keys[j];
+      const section = new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.labels[j] + '**'))
+        .setButtonAccessory(new ButtonBuilder()
+          .setCustomId(PREFIX + 'setting:' + id + ':' + key)
           .setEmoji(emoji(group.icons[j]))
           .setStyle(ButtonStyle.Secondary));
-      }
-      if (group.title === 'APPEARANCE' && i === 0) {
-        row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id)
-          .setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
-      }
-      panel.addActionRowComponents(row);
+      panel.addSectionComponents(section);
     }
   }
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
+  ));
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
