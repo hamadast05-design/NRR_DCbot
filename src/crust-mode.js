@@ -149,6 +149,86 @@ async function removeTargetWebhooks(channel) {
   }
 }
 
+const restoredTimeouts = new Set();
+
+async function onMemberUpdate(oldMember, newMember) {
+  if (!newMember?.guild || !enabledGuilds.has(newMember.guild.id)) return false;
+
+  const previousExpiry = oldMember.communicationDisabledUntilTimestamp;
+  const currentExpiry = newMember.communicationDisabledUntilTimestamp;
+
+  // Only react to an active timeout being cleared. Natural expiry and new timeouts are ignored.
+  if (!previousExpiry || previousExpiry <= Date.now() || currentExpiry) return false;
+
+  const botMember = newMember.guild.members.me;
+  if (!hasPermission(botMember?.permissions, PermissionFlagsBits.ViewAuditLog)) {
+    console.warn('[CrustMode] Cannot verify timeout removal: missing View Audit Log.');
+    return false;
+  }
+  if (!hasPermission(botMember?.permissions, PermissionFlagsBits.ModerateMembers)) {
+    console.warn('[CrustMode] Cannot restore timeout: missing Moderate Members.');
+    return false;
+  }
+
+  let confirmedByCrust = false;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const logs = await newMember.guild.fetchAuditLogs({
+        type: AuditLogEvent.MemberUpdate,
+        limit: 10,
+      });
+      const entry = logs.entries.find(item =>
+        item.targetId === newMember.id &&
+        (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID) &&
+        item.changes?.some(change =>
+          change.key === 'communication_disabled_until' &&
+          (change.new === null || change.new === undefined)
+        ) &&
+        Date.now() - item.createdTimestamp < 20_000
+      );
+      if (entry) {
+        confirmedByCrust = true;
+        break;
+      }
+    } catch (error) {
+      console.error('[CrustMode] Failed to inspect timeout-removal audit log:', error);
+      return false;
+    }
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 900));
+  }
+
+  if (!confirmedByCrust) return false;
+
+  const restoreKey = newMember.guild.id + ':' + newMember.id + ':' + previousExpiry;
+  if (restoredTimeouts.has(restoreKey)) return false;
+
+  try {
+    // Re-fetch to avoid overwriting a fresh timeout applied by a human moderator.
+    const currentMember = await newMember.guild.members.fetch(newMember.id);
+    if (currentMember.communicationDisabledUntilTimestamp) return false;
+
+    const remainingMs = previousExpiry - Date.now();
+    if (remainingMs <= 0) return false;
+
+    await currentMember.timeout(
+      remainingMs,
+      'Crust Mode: restore the original timeout after the designated bot removed it.'
+    );
+    restoredTimeouts.add(restoreKey);
+    if (restoredTimeouts.size > 5000) restoredTimeouts.clear();
+
+    console.log('[CrustMode] Restored timeout removed by target bot:', {
+      guildId: newMember.guild.id,
+      userId: newMember.id,
+      originalExpiry: new Date(previousExpiry).toISOString(),
+    });
+    return true;
+  } catch (error) {
+    console.error('[CrustMode] Could not restore timeout removed by target bot:', error);
+    return false;
+  }
+}
+
 async function onWebhooksUpdate(channel) {
   await removeTargetWebhooks(channel);
 }
@@ -212,4 +292,4 @@ async function onMessage(message) {
   return true;
 }
 
-module.exports = { command, handleCommand, handleInteraction, onMessage, onWebhooksUpdate };
+module.exports = { command, handleCommand, handleInteraction, onMessage, onWebhooksUpdate, onMemberUpdate };
