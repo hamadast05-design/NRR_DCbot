@@ -541,18 +541,31 @@ async function rerollGiveaway(interaction, id) {
   const giveaway = await db.getGiveaway(id, interaction.guildId);
   if (!giveaway || giveaway.status !== 'ended') return interaction.reply({ content: '❌ Only completed giveaways can be rerolled.', ephemeral: true });
   const entries = await db.getEntries(id);
-  const winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, giveaway.winners || []);
-  if (!winners.length) return interaction.reply({ content: '❌ No eligible non-winning participants remain to reroll.', ephemeral: true });
-  const updated = await db.setWinners(id, interaction.guildId, winners);
-  if (!updated) return interaction.reply({ content: '❌ The winners could not be updated.', ephemeral: true });
+  let winners = Array.isArray(giveaway.settings?.pendingRerollIds)
+    ? giveaway.settings.pendingRerollIds
+    : null;
+  if (!winners) {
+    winners = engine.chooseWinners(entries, giveaway.winner_count, giveaway.entry_mode, giveaway.winners || []);
+    if (!winners.length) return interaction.reply({ content: '❌ No eligible non-winning participants remain to reroll.', ephemeral: true });
+    const staged = await db.stageReroll(id, interaction.guildId, winners);
+    if (!staged) return interaction.reply({ content: '❌ The reroll could not be prepared.', ephemeral: true });
+  }
   const channel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
   const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
-  if (message) {
-    const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent('**Prize:** ' + giveaway.prize + '\n**Winner(s):** ' + winners.map(userId => '<@' + userId + '>').join(', ')));
+  if (!message) return interaction.reply({ content: '❌ The public giveaway post is unavailable. The selected reroll is saved and can be retried after the post is restored.', ephemeral: true });
+  const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🏁 GIVEAWAY ENDED'))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(
+      '**Prize:** ' + giveaway.prize + '\n**Winner(s):** ' + winners.map(userId => '<@' + userId + '>').join(', ')
+    ));
+  try {
     await message.edit({ components: [panel], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error('[Giveaways] Reroll public update failed for #' + id + ':', error);
+    return interaction.reply({ content: '❌ Discord could not update the giveaway post. The selected reroll is saved for a safe retry.', ephemeral: true });
   }
+  const updated = await db.setWinners(id, interaction.guildId, winners);
+  if (!updated) return interaction.reply({ content: '❌ The public post was updated, but the database commit failed. Retry the reroll to finish syncing the saved selection.', ephemeral: true });
   await applyWinnerRewards(interaction.client, giveaway, winners);
   await db.recordAudit(id, interaction.guildId, interaction.user.id, 'rerolled', { previousWinners: giveaway.winners || [], winnerIds: winners });
   return interaction.reply({ content: '✅ New winner(s): ' + winners.map(userId => '<@' + userId + '>').join(', '), ephemeral: true, allowedMentions: { parse: [] } });
