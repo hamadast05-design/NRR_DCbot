@@ -17,6 +17,8 @@ const db = require('./database');
 const sql = require('../db');
 const engine = require('./engine');
 const { config } = require('../config');
+const emojis = require('./emojis');
+const emoji = key => ({ id: emojis[key].id, name: emojis[key].name });
 
 const PREFIX = 'nrr_giveaway:';
 const command = new SlashCommandBuilder()
@@ -57,17 +59,17 @@ function dashboardContainer(page, data = {}) {
       '\n**Completed:** ' + (data.ended ?? 0)
     ));
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'create').setLabel('Create Giveaway').setEmoji('🎉').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Active Giveaways').setEmoji('📋').setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId(PREFIX + 'history').setLabel('History').setEmoji('🗂️').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(PREFIX + 'create').setLabel('Create Giveaway').setEmoji(emoji('gift')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Active Giveaways').setEmoji(emoji('ticket')).setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(PREFIX + 'history').setLabel('History').setEmoji(emoji('people')).setStyle(ButtonStyle.Secondary),
     ));
   } else if (page === 'create') {
     panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      '**Basic configuration**\nThe first setup step collects the prize, duration, and winner count. The remaining settings will be available in the editable configuration panel as the feature is completed.\n\n**Entry mode:** Weighted by default. Unique-entry mode can be selected in the full configuration.'
+      '**Configure the giveaway**\nSet the prize, duration, winner count, entry mode, and eligibility rules. Use the JSON field for required roles, server boost threshold, daily NRR Main Server messages, and extra weighted entries.\n\n**Entry modes:** Weighted gives eligible members their configured number of entries; Unique gives each eligible member one chance.'
     ));
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'create_modal').setLabel('Configure Giveaway').setEmoji('⚙️').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Back').setEmoji('↩️').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(PREFIX + 'create_modal').setLabel('Configure Giveaway').setEmoji(emoji('settings')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary),
     ));
   } else {
     const rows = data.rows || [];
@@ -86,7 +88,7 @@ function dashboardContainer(page, data = {}) {
       panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(body.slice(0, 3800)));
     }
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Home').setEmoji('🏠').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(PREFIX + 'home').setLabel('Home').setEmoji(emoji('home')).setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Active').setStyle(page === 'active' ? ButtonStyle.Primary : ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(PREFIX + 'history').setLabel('History').setStyle(page === 'history' ? ButtonStyle.Primary : ButtonStyle.Secondary),
     ));
