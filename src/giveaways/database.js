@@ -190,9 +190,19 @@ async function completeGiveaway(id, winnerIds) {
   return result.rows[0] || null;
 }
 
+async function stageReroll(id, guildId, winnerIds) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways
+    SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingRerollIds}', $3::jsonb, TRUE)
+    WHERE id = $1 AND guild_id = $2 AND status = 'ended'
+    RETURNING *
+  `, [id, guildId, JSON.stringify(winnerIds)]);
+  return result.rows[0] || null;
+}
+
 async function setWinners(id, guildId, winnerIds) {
   const result = await db.query(`
-    UPDATE nrr_giveaways SET winners = $3::jsonb
+    UPDATE nrr_giveaways SET winners = $3::jsonb, settings = COALESCE(settings, '{}'::jsonb) - 'pendingRerollIds'
     WHERE id = $1 AND guild_id = $2 AND status = 'ended' RETURNING *
   `, [id, guildId, JSON.stringify(winnerIds)]);
   return result.rows[0] || null;
@@ -226,5 +236,5 @@ module.exports = {
   ensureSchema, createGiveaway, setGiveawayMessage, getGiveaway, listGiveaways,
   updateGiveaway, addEntry, removeEntry, listEntries, getEntries,
   claimStaleEnding, claimEnding, setPendingWinners, completeGiveaway, setWinners,
-  cancelGiveaway, recordAudit, getAudit,
+  cancelGiveaway, recordAudit, getAudit, stageReroll,
 };
