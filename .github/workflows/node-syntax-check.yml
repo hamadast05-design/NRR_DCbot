@@ -61,7 +61,7 @@ jobs:
           NODE
 
       - name: Run giveaway unit tests
-        run: node --test
+        run: node --test test/*.test.js
 
       - name: Verify Santa Gift interactive reveal
         run: |
