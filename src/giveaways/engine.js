@@ -26,7 +26,7 @@ function parseDuration(input, now = Date.now()) {
   return new Date(now + durationMs);
 }
 
-function chooseWinners(entries, winnerCount, mode = 'weighted') {
+function chooseWinners(entries, winnerCount, mode = 'weighted', excludedUserIds = []) {
   const pool = entries
     .filter(entry => entry && entry.user_id)
     .map(entry => ({
@@ -38,7 +38,8 @@ function chooseWinners(entries, winnerCount, mode = 'weighted') {
   for (const entry of pool) {
     if (!unique.has(entry.userId)) unique.set(entry.userId, entry);
   }
-  const candidates = [...unique.values()];
+  const excluded = new Set(excludedUserIds.map(String));
+  const candidates = [...unique.values()].filter(entry => !excluded.has(entry.userId));
   const winners = [];
   const count = Math.min(Math.max(0, Number(winnerCount) || 0), candidates.length);
 
