@@ -237,8 +237,10 @@ async function handleEntry(interaction, giveawayId) {
   const missingRoles = requiredRoles.filter(roleId => !member.roles.cache.has(roleId));
   if (missingRoles.length) return interaction.reply({ content: '❌ You do not meet this giveaway’s required-role eligibility.', ephemeral: true });
   const requiredBoosts = Number(settings.requiredBoosts) || 0;
-  const boostCount = member.premiumSince ? 1 : 0;
-  if (boostCount < requiredBoosts) return interaction.reply({ content: '❌ This giveaway requires a server boost to enter.', ephemeral: true });
+  const serverBoostCount = Number(interaction.guild.premiumSubscriptionCount) || 0;
+  if (serverBoostCount < requiredBoosts) {
+    return interaction.reply({ content: '❌ This giveaway requires the server to have at least ' + requiredBoosts + ' boosts.', ephemeral: true });
+  }
   const dailyMessages = Number(settings.dailyMessages) || 0;
   if (dailyMessages > 0) {
     const activity = await sql.query(`
