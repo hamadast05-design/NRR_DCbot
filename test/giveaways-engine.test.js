@@ -68,3 +68,14 @@ test('daily message eligibility queries only the configured NRR Main Server guil
   assert.match(calls[0].statement, /guild_id\s*=\s*\$1/);
   assert.equal(await meetsDailyMessageRequirement(query, mainGuildId, '100000000000000001', 13), false);
 });
+
+test('all 18 supplied giveaway emoji IDs are registered and unique', () => {
+  const emojis = require('../src/giveaways/emojis');
+  const values = Object.values(emojis);
+  assert.equal(values.length, 18);
+  assert.equal(new Set(values.map(item => item.id)).size, 18);
+  for (const item of values) {
+    assert.match(item.id, /^\\d{17,22}$/);
+    assert.ok(item.name);
+  }
+});
