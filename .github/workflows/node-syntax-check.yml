@@ -5,6 +5,7 @@ on:
     branches:
       - feature/staff-ranking
       - feature/invite-logger
+      - feature/giveaway-phase-2
   pull_request:
 
 jobs:
