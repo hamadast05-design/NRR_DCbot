@@ -539,20 +539,53 @@ async function showSettingMenu(interaction, id) {
   const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⚙️ Edit Giveaway #' + id))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Role fields accept comma-separated IDs; message templates support the placeholders shown in their editor.'));
-  const keys = ['prize','winner_count','duration','entry_mode','channel_id','host_id','requiredRoles','requiredBoosts','dailyMessages','extraEntries','winnerRoleIds','announcementTemplate','winnerDmTemplate','imageUrl','color'];
-  const labels = ['Prize','Winners','Duration','Entry mode','Channel','Host','Required roles','Server boosts','Daily messages','Extra entries','Winner roles','Create message','Winner DM','Image URL','Color'];
-  const icons = ['gift','trophy','clock','ticket','channel','user','eligibility','eligibility','message','sliders','trophy','message','message','palette','palette'];
-  for (let i=0;i<keys.length;i+=5) {
-    const row = new ActionRowBuilder();
-    for (let j=i;j<Math.min(i+5,keys.length);j++) {
-      row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'setting:' + id + ':' + keys[j])
-        .setLabel(labels[j]).setEmoji(emoji(icons[j])).setStyle(ButtonStyle.Secondary));
+
+  const groups = [
+    {
+      title: 'BASICS',
+      keys: ['prize','winner_count','duration','entry_mode','channel_id','host_id'],
+      labels: ['Prize','Winners','Duration','Entry mode','Channel','Host'],
+      icons: ['gift','trophy','clock','ticket','channel','user'],
+    },
+    {
+      title: 'ELIGIBILITY',
+      keys: ['requiredRoles','requiredBoosts','dailyMessages','extraEntries'],
+      labels: ['Required roles','Server boosts','Daily messages','Extra entries'],
+      icons: ['eligibility','eligibility','message','sliders'],
+    },
+    {
+      title: 'REWARDS & MESSAGES',
+      keys: ['winnerRoleIds','announcementTemplate','winnerDmTemplate'],
+      labels: ['Winner roles','Create message','Winner DM'],
+      icons: ['trophy','message','message'],
+    },
+    {
+      title: 'APPEARANCE',
+      keys: ['imageUrl','color'],
+      labels: ['Image URL','Color'],
+      icons: ['palette','palette'],
+    },
+  ];
+
+  for (const group of groups) {
+    panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.title + '**'));
+    for (let i = 0; i < group.keys.length; i += 5) {
+      const row = new ActionRowBuilder();
+      for (let j = i; j < Math.min(i + 5, group.keys.length); j++) {
+        row.addComponents(new ButtonBuilder()
+          .setCustomId(PREFIX + 'setting:' + id + ':' + group.keys[j])
+          .setLabel(group.labels[j])
+          .setEmoji(emoji(group.icons[j]))
+          .setStyle(ButtonStyle.Secondary));
+      }
+      if (group.title === 'APPEARANCE' && i === 0) {
+        row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id)
+          .setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
+      }
+      panel.addActionRowComponents(row);
     }
-    panel.addActionRowComponents(row);
   }
-  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
-  ));
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
