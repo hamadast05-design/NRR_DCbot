@@ -172,6 +172,16 @@ async function claimEnding(id, force = false) {
   return result.rows[0] || null;
 }
 
+async function setPendingWinners(id, winnerIds) {
+  const result = await db.query(`
+    UPDATE nrr_giveaways
+    SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{pendingWinnerIds}', $2::jsonb, TRUE)
+    WHERE id = $1 AND status = 'ending'
+    RETURNING *
+  `, [id, JSON.stringify(winnerIds)]);
+  return result.rows[0] || null;
+}
+
 async function completeGiveaway(id, winnerIds) {
   const result = await db.query(`
     UPDATE nrr_giveaways SET status = 'ended', winners = $2::jsonb, ended_at = NOW()
@@ -215,6 +225,6 @@ async function getAudit(giveawayId, limit = 25) {
 module.exports = {
   ensureSchema, createGiveaway, setGiveawayMessage, getGiveaway, listGiveaways,
   updateGiveaway, addEntry, removeEntry, listEntries, getEntries,
-  claimStaleEnding, claimEnding, completeGiveaway, setWinners,
+  claimStaleEnding, claimEnding, setPendingWinners, completeGiveaway, setWinners,
   cancelGiveaway, recordAudit, getAudit,
 };
