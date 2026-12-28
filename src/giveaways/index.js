@@ -14,6 +14,7 @@ const {
   TextInputStyle,
 } = require('discord.js');
 const db = require('./database');
+const sql = require('../db');
 const engine = require('./engine');
 
 const PREFIX = 'nrr_giveaway:';
@@ -97,9 +98,9 @@ function dashboardContainer(page, data = {}) {
 
 async function getDashboardData(guildId) {
   const [total, active, ended] = await Promise.all([
-    db.query('SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1', [guildId]),
-    db.query("SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1 AND status IN ('active','ending')", [guildId]),
-    db.query("SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1 AND status = 'ended'", [guildId]),
+    sql.query('SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1', [guildId]),
+    sql.query("SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1 AND status IN ('active','ending')", [guildId]),
+    sql.query("SELECT COUNT(*)::int AS count FROM nrr_giveaways WHERE guild_id = $1 AND status = 'ended'", [guildId]),
   ]);
   return { total: total.rows[0].count, active: active.rows[0].count, ended: ended.rows[0].count };
 }
@@ -247,7 +248,7 @@ async function endGiveaway(client, id, force = false) {
 }
 
 async function finishDueGiveaways(client) {
-  const due = await db.query(
+  const due = await sql.query(
     "SELECT id FROM nrr_giveaways WHERE (status = 'active' AND ends_at <= NOW()) OR status = 'ending' ORDER BY ends_at ASC LIMIT 25"
   );
   for (const row of due.rows) await endGiveaway(client, row.id, false).catch(error => console.error('[Giveaways] Scheduled ending failed:', error));
