@@ -2,6 +2,7 @@ const {
   PermissionFlagsBits, MessageFlags, ContainerBuilder, TextDisplayBuilder,
   SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder,
   ButtonStyle, ChannelSelectMenuBuilder, ChannelType, RoleSelectMenuBuilder,
+  MediaGalleryBuilder, MediaGalleryItemBuilder,
   ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder,
 } = require('discord.js');
 const db = require('./database');
@@ -91,6 +92,7 @@ function createPanel(d) {
   panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Community · Giveaway Setup'));
   return panel;
 }
+async function start(i) { getDraft(i); return i.update({ components: [createPanel(getDraft(i))], flags: MessageFlags.IsComponentsV2 }); }
 async function render(i) {
   const d = getDraft(i);
   return i.update({ components: [createPanel(d)], flags: MessageFlags.IsComponentsV2 });
@@ -149,8 +151,21 @@ async function publish(i) {
         announcementTemplate: d.announcementTemplate, winnerDmTemplate: d.winnerDmTemplate,
       },
     });
-    const { publicGiveawayPayload } = require('./index-public');
-    message = await channel.send(publicGiveawayPayload(giveaway));
+    const publicPanel = new ContainerBuilder().setAccentColor(/^#[0-9a-fA-F]{6}$/.test(d.color || '') ? parseInt(d.color.slice(1), 16) : 0x3c3c3d)
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🎉 GIVEAWAY'))
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent((d.announcementTemplate || '**Prize**\\n# {prize}\\n\\n**Host:** {host}\\n**Winners:** {winners}\\n**Ends:** {ends}\\n\\nClick below to enter!')
+        .replaceAll('{prize}', giveaway.prize).replaceAll('{host}', '<@' + giveaway.host_id + '>')
+        .replaceAll('{winners}', String(giveaway.winner_count))
+        .replaceAll('{ends}', '<t:' + Math.floor(new Date(giveaway.ends_at).getTime() / 1000) + ':R>')))
+      .addActionRowComponents(new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('nrr_giveaway:enter:' + giveaway.id).setLabel('Enter Giveaway').setEmoji(emoji('ticket')).setStyle(ButtonStyle.Success)
+      ))
+      .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
+    const components = [publicPanel];
+    if (d.imageUrl) components.splice(0, 0, new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(d.imageUrl).setDescription('Giveaway prize image')));
+    message = await channel.send({ components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
     await db.setGiveawayMessage(giveaway.id, message.id);
     await db.recordAudit(giveaway.id, i.guildId, i.user.id, 'created', { prize: d.prize, channelId: channel.id });
     drafts.delete(keyFor(i));
@@ -172,6 +187,7 @@ async function handleInteraction(i) {
   if (!i.customId?.startsWith(PREFIX)) return false;
   if (i.isButton()) {
     const action = i.customId.slice(PREFIX.length);
+    if (action === 'start') return start(i);
     if (action.startsWith('page:')) { getDraft(i).page = action.slice(5); return render(i); }
     if (action.startsWith('text:')) return openTextModal(i, action.slice(5));
     if (action === 'image') return openImageModal(i);
