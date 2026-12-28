@@ -328,9 +328,22 @@ async function endGiveaway(client, id, force = false) {
   }
 }
 
-async function applyWinnerRewards(client, giveaway, winnerIds) {
+async function applyWinnerRewards(client, giveaway, winnerIds, previousWinnerIds = []) {
   const guild = await client.guilds.fetch(giveaway.guild_id).catch(() => null);
   const roleIds = Array.isArray(giveaway.settings?.winnerRoleIds) ? giveaway.settings.winnerRoleIds : [];
+  const currentWinners = new Set(winnerIds.map(String));
+  if (guild && roleIds.length) {
+    for (const userId of [...new Set(previousWinnerIds.map(String))]) {
+      if (currentWinners.has(userId)) continue;
+      const member = await guild.members.fetch(userId).catch(() => null);
+      if (!member) continue;
+      for (const roleId of roleIds) {
+        await member.roles.remove(roleId, 'NR:R giveaway winner rerolled').catch(error => {
+          console.error('[Giveaways] Could not remove previous winner role ' + roleId + ' from ' + userId + ':', error);
+        });
+      }
+    }
+  }
   for (const userId of winnerIds) {
     if (guild && roleIds.length) {
       const member = await guild.members.fetch(userId).catch(() => null);
@@ -445,7 +458,6 @@ async function openSettingModal(interaction, id, key) {
     .setMaxLength(definition.max).setRequired(!['announcementTemplate','winnerDmTemplate','requiredRoles','winnerRoleIds','imageUrl'].includes(key));
   const currentValue = settingValue(giveaway, key).slice(0, definition.max);
   if (currentValue) input.setValue(currentValue);
-  else if (key === 'duration') input.setValue('1h');
   modal.addComponents(new ActionRowBuilder().addComponents(input));
   return interaction.showModal(modal);
 }
@@ -572,7 +584,10 @@ async function rerollGiveaway(interaction, id, includePrevious = false) {
   }
   const updated = await db.setWinners(id, interaction.guildId, winners);
   if (!updated) return interaction.reply({ content: '❌ The public post was updated, but the database commit failed. Retry the reroll to finish syncing the saved selection.', ephemeral: true });
-  await applyWinnerRewards(interaction.client, giveaway, winners);
+  await applyWinnerRewards(interaction.client, giveaway, winners, [
+    ...(giveaway.winners || []),
+    ...(Array.isArray(giveaway.settings?.rerollHistory) ? giveaway.settings.rerollHistory : []),
+  ]);
   await db.recordAudit(id, interaction.guildId, interaction.user.id, 'rerolled', { previousWinners: giveaway.winners || [], winnerIds: winners });
   return interaction.reply({ content: '✅ New winner(s): ' + winners.map(userId => '<@' + userId + '>').join(', '), ephemeral: true, allowedMentions: { parse: [] } });
 }
