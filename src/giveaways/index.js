@@ -10,6 +10,11 @@ const {
   ButtonBuilder,
   ButtonStyle,
   StringSelectMenuBuilder,
+  ChannelSelectMenuBuilder,
+  RoleSelectMenuBuilder,
+  SectionBuilder,
+  FileUploadBuilder,
+  ChannelType,
   ModalBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
@@ -22,6 +27,7 @@ const engine = require('./engine');
 const eligibility = require('./eligibility');
 const { config } = require('../config');
 const emojis = require('./emojis');
+const creation = require('./creation');
 const emoji = key => ({ id: emojis[key].id, name: emojis[key].name });
 
 const PREFIX = 'nrr_giveaway:';
@@ -63,7 +69,7 @@ function dashboardContainer(page, data = {}) {
       '\n**Completed:** ' + (data.ended ?? 0)
     ));
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId(PREFIX + 'create').setLabel('Create Giveaway').setEmoji(emoji('gift')).setStyle(ButtonStyle.Success),
+      new ButtonBuilder().setCustomId(PREFIX + 'create:start').setLabel('Create Giveaway').setEmoji(emoji('gift')).setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(PREFIX + 'active').setLabel('Active Giveaways').setEmoji(emoji('ticket')).setStyle(ButtonStyle.Primary),
       new ButtonBuilder().setCustomId(PREFIX + 'history').setLabel('History').setEmoji(emoji('people')).setStyle(ButtonStyle.Secondary),
     ));
@@ -262,18 +268,30 @@ async function handleEntry(interaction, giveawayId) {
     return interaction.reply({ content: '❌ This giveaway requires the server to have at least ' + requiredBoosts + ' boosts.', ephemeral: true });
   }
   const dailyMessages = Number(settings.dailyMessages) || 0;
+  const needsActivityCheck = dailyMessages > 0;
+  if (needsActivityCheck) await interaction.deferReply({ ephemeral: true });
   if (dailyMessages > 0) {
-    const eligible = await eligibility.meetsDailyMessageRequirement(
-      sql.query.bind(sql), config.guildId, interaction.user.id, dailyMessages
-    );
+    let eligible = false;
+    try {
+      eligible = await eligibility.meetsDailyMessageRequirement(
+        sql.query.bind(sql), config.guildId, interaction.user.id, dailyMessages
+      );
+    } catch (error) {
+      console.error('[Giveaways] Daily-message eligibility query failed:', {
+        guildId: config.guildId, userId: interaction.user.id,
+        code: error?.code, message: error?.message,
+      });
+      return interaction.editReply({ content: '❌ Daily-message eligibility is temporarily unavailable. Please contact staff and try again later.' });
+    }
     if (!eligible) {
-      return interaction.reply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.', ephemeral: true });
+      return interaction.editReply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.' });
     }
   }
   const extraEntries = Math.max(1, Math.min(10000, Number(settings.extraEntries) || 1));
   const saved = await db.addEntry(giveawayId, interaction.guildId, interaction.user.id, extraEntries);
   if (!saved) return interaction.reply({ content: '❌ This giveaway has just closed. Please try again if you believe this is an error.', ephemeral: true });
-  return interaction.reply({ content: '🎉 Your entry has been recorded for **' + giveaway.prize + '**!', ephemeral: true });
+  const success = { content: '🎉 Your entry has been recorded for **' + giveaway.prize + '**!' };
+  return needsActivityCheck ? interaction.editReply(success) : interaction.reply({ ...success, ephemeral: true });
 }
 
 async function endGiveaway(client, id, force = false) {
@@ -434,7 +452,7 @@ const SETTING_DEFINITIONS = {
   winnerRoleIds: { label: 'Winner role IDs (comma-separated)', type: 'roles', max: 1000 },
   announcementTemplate: { label: 'Giveaway announcement text', type: 'text', max: 1000 },
   winnerDmTemplate: { label: 'Winner DM text', type: 'text', max: 1000 },
-  imageUrl: { label: 'Image URL (https)', type: 'url', max: 500 },
+  imageUrl: { label: 'Prize image upload', type: 'url', max: 500 },
   color: { label: 'Accent color (hex, e.g. #5865F2)', type: 'color', max: 7 },
 };
 
@@ -452,6 +470,25 @@ async function openSettingModal(interaction, id, key) {
   if (!giveaway || giveaway.status !== 'active' || !definition) {
     return interaction.reply({ content: '❌ This setting cannot be edited now.', ephemeral: true });
   }
+  if (key === 'channel_id' || key === 'requiredRoles' || key === 'winnerRoleIds') {
+    const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('## Select ' + definition.label))
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('Use the Discord selector below, then return to the settings page.'));
+    if (key === 'channel_id') panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ChannelSelectMenuBuilder().setCustomId(PREFIX + 'native_setting:' + id + ':' + key)
+        .setPlaceholder('Select announcement channel').setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setMinValues(1).setMaxValues(1)
+    ));
+    else panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new RoleSelectMenuBuilder().setCustomId(PREFIX + 'native_setting:' + id + ':' + key)
+        .setPlaceholder('Select roles').setMinValues(0).setMaxValues(10)
+    ));
+    panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(PREFIX + 'edit:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
+    ));
+    return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
+  }
+  if (key === 'imageUrl') return openImageSettingModal(interaction, id);
   const modal = new ModalBuilder().setCustomId(PREFIX + 'setting_submit:' + id + ':' + key)
     .setTitle(('Edit ' + definition.label).slice(0, 45));
   const placeholders = key === 'announcementTemplate' ? 'Placeholders: {prize}, {host}, {winners}, {ends}'
@@ -464,6 +501,58 @@ async function openSettingModal(interaction, id, key) {
   if (currentValue) input.setValue(currentValue);
   modal.addComponents(new ActionRowBuilder().addComponents(input));
   return interaction.showModal(modal);
+}
+
+
+async function openImageSettingModal(interaction, id) {
+  const modal = new ModalBuilder().setCustomId(PREFIX + 'setting_image_submit:' + id).setTitle('Upload giveaway image');
+  modal.addComponents(new ActionRowBuilder().addComponents(
+    new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true)
+  ));
+  return interaction.showModal(modal);
+}
+async function saveNativeSetting(interaction, id, key, values) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
+  if (key === 'channel_id') {
+    const channelId = values[0];
+    const next = await interaction.guild.channels.fetch(channelId).catch(() => null);
+    if (!next?.isTextBased() || !next.permissionsFor(interaction.guild.members.me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+      return interaction.reply({ content: '❌ I cannot publish in that channel.', ephemeral: true });
+    }
+    const oldChannel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
+    const oldMessage = await oldChannel?.messages.fetch(giveaway.message_id).catch(() => null);
+    const updated = await db.updateGiveaway(id, interaction.guildId, { channel_id: channelId });
+    if (!updated) return interaction.reply({ content: '❌ The channel could not be updated.', ephemeral: true });
+    try {
+      const message = await next.send(publicGiveawayPayload(updated));
+      await db.setGiveawayMessage(id, message.id);
+      if (oldMessage) await oldMessage.delete().catch(() => {});
+    } catch (error) {
+      await db.updateGiveaway(id, interaction.guildId, { channel_id: giveaway.channel_id });
+      console.error('[Giveaways] Channel selector publish failed:', error);
+      return interaction.reply({ content: '❌ I could not move the giveaway post. The original channel was restored.', ephemeral: true });
+    }
+  } else {
+    const value = values;
+    const updated = await db.updateGiveaway(id, interaction.guildId, { settings: { ...(giveaway.settings || {}), [key]: value } });
+    if (!updated) return interaction.reply({ content: '❌ The roles could not be saved.', ephemeral: true });
+  }
+  await db.recordAudit(id, interaction.guildId, interaction.user.id, 'setting_updated', { key, value: values });
+  return showSettingMenu(interaction, id);
+}
+async function saveUploadedImage(interaction, id) {
+  const giveaway = await db.getGiveaway(id, interaction.guildId);
+  if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
+  const attachment = interaction.fields.getUploadedFiles('image')?.first();
+  if (!attachment || !attachment.contentType?.startsWith('image/')) return interaction.reply({ content: '❌ Please upload a valid image file.', ephemeral: true });
+  const updated = await db.updateGiveaway(id, interaction.guildId, { settings: { ...(giveaway.settings || {}), imageUrl: attachment.url } });
+  if (!updated) return interaction.reply({ content: '❌ The image could not be saved because the giveaway is no longer active.', ephemeral: true });
+  const channel = await interaction.client.channels.fetch(updated.channel_id).catch(() => null);
+  const message = await channel?.messages.fetch(updated.message_id).catch(() => null);
+  if (message) await message.edit(publicGiveawayPayload(updated));
+  await db.recordAudit(id, interaction.guildId, interaction.user.id, 'setting_updated', { key: 'imageUrl', uploaded: true });
+  return interaction.reply({ content: '✅ Giveaway image uploaded and saved.', ephemeral: true });
 }
 
 async function saveSetting(interaction, id, key) {
@@ -533,59 +622,59 @@ async function saveSetting(interaction, id, key) {
   return interaction.reply({ content: '✅ Updated **' + definition.label + '** for giveaway #' + id + '.', ephemeral: true });
 }
 
-async function showSettingMenu(interaction, id) {
+async function showSettingMenu(interaction, id, selectedGroup = 'basics') {
   const giveaway = await db.getGiveaway(id, interaction.guildId);
   if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
   const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent('## ⚙️ Edit Giveaway #' + id))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose one setting to edit. Role fields accept comma-separated IDs; message templates support the placeholders shown in their editor.'));
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent('Choose a setting to edit. Channels and roles use Discord selectors; message templates support the placeholders shown in their editor.'));
 
   const groups = [
     {
-      title: 'BASICS',
+      key: 'basics', title: 'BASICS',
       keys: ['prize','winner_count','duration','entry_mode','channel_id','host_id'],
       labels: ['Prize','Winners','Duration','Entry mode','Channel','Host'],
       icons: ['gift','trophy','clock','ticket','channel','user'],
     },
     {
-      title: 'ELIGIBILITY',
+      key: 'eligibility', title: 'ELIGIBILITY',
       keys: ['requiredRoles','requiredBoosts','dailyMessages','extraEntries'],
       labels: ['Required roles','Server boosts','Daily messages','Extra entries'],
       icons: ['eligibility','eligibility','message','sliders'],
     },
     {
-      title: 'REWARDS & MESSAGES',
+      key: 'rewards', title: 'REWARDS & MESSAGES',
       keys: ['winnerRoleIds','announcementTemplate','winnerDmTemplate'],
       labels: ['Winner roles','Create message','Winner DM'],
       icons: ['trophy','message','message'],
     },
     {
-      title: 'APPEARANCE',
+      key: 'appearance', title: 'APPEARANCE',
       keys: ['imageUrl','color'],
       labels: ['Image URL','Color'],
       icons: ['palette','palette'],
     },
   ];
 
-  for (const group of groups) {
-    panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + group.title + '**'));
-    for (let i = 0; i < group.keys.length; i += 5) {
-      const row = new ActionRowBuilder();
-      for (let j = i; j < Math.min(i + 5, group.keys.length); j++) {
-        row.addComponents(new ButtonBuilder()
-          .setCustomId(PREFIX + 'setting:' + id + ':' + group.keys[j])
-          .setLabel(group.labels[j])
-          .setEmoji(emoji(group.icons[j]))
-          .setStyle(ButtonStyle.Secondary));
-      }
-      if (group.title === 'APPEARANCE' && i === 0) {
-        row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id)
-          .setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
-      }
-      panel.addActionRowComponents(row);
-    }
+  const selected = groups.find(group => group.key === selectedGroup) || groups[0];
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    ...groups.map(group => new ButtonBuilder()
+      .setCustomId(PREFIX + 'editgroup:' + id + ':' + group.key)
+      .setLabel(group.title).setStyle(group.key === selected.key ? ButtonStyle.Primary : ButtonStyle.Secondary))
+  ));
+  panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  for (let j = 0; j < selected.keys.length; j++) {
+    const key = selected.keys[j];
+    panel.addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent('**' + selected.labels[j] + '**'))
+      .setButtonAccessory(new ButtonBuilder()
+        .setCustomId(PREFIX + 'setting:' + id + ':' + key)
+        .setEmoji(emoji(selected.icons[j]))
+        .setStyle(ButtonStyle.Secondary)));
   }
+  panel.addActionRowComponents(new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary)
+  ));
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
 }
 
@@ -681,6 +770,24 @@ async function confirmParticipantRemoval(interaction, id, userId) {
 }
 
 async function handleInteraction(interaction) {
+  if (await creation.handleInteraction(interaction)) return true;
+  if (interaction.isChannelSelectMenu() && interaction.customId.startsWith(PREFIX + 'native_setting:')) {
+    if (!(await requireAdmin(interaction))) return;
+    const [, id, key] = interaction.customId.slice((PREFIX + 'native_setting:').length).split(':');
+    if (key !== 'channel_id') return interaction.reply({ content: '❌ Invalid selector.', ephemeral: true });
+    return saveNativeSetting(interaction, id, key, interaction.values);
+  }
+  if (interaction.isRoleSelectMenu() && interaction.customId.startsWith(PREFIX + 'native_setting:')) {
+    if (!(await requireAdmin(interaction))) return;
+    const [, id, key] = interaction.customId.slice((PREFIX + 'native_setting:').length).split(':');
+    if (!['requiredRoles','winnerRoleIds'].includes(key)) return interaction.reply({ content: '❌ Invalid selector.', ephemeral: true });
+    return saveNativeSetting(interaction, id, key, interaction.values);
+  }
+  if (interaction.isModalSubmit() && interaction.customId.startsWith(PREFIX + 'setting_image_submit:')) {
+    if (!(await requireAdmin(interaction))) return;
+    const id = interaction.customId.slice((PREFIX + 'setting_image_submit:').length);
+    return saveUploadedImage(interaction, id);
+  }
   if (interaction.isChatInputCommand() && interaction.commandName === 'giveaway') {
     if (!interaction.inGuild() || !(await requireAdmin(interaction))) return;
     return render(interaction, 'home');
@@ -723,6 +830,8 @@ async function handleInteraction(interaction) {
     if (detailMatch) return renderDetail(interaction, detailMatch[1], true);
     const editMatch = action.match(/^edit:(\d+)$/);
     if (editMatch) return showSettingMenu(interaction, editMatch[1]);
+    const editGroupMatch = action.match(/^editgroup:(\d+):(basics|eligibility|rewards|appearance)$/);
+    if (editGroupMatch) return showSettingMenu(interaction, editGroupMatch[1], editGroupMatch[2]);
     const settingMatch = action.match(/^setting:(\d+):([A-Za-z]+)$/);
     if (settingMatch) return openSettingModal(interaction, settingMatch[1], settingMatch[2]);
     const participantsMatch = action.match(/^participants:(\d+)$/);
