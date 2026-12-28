@@ -151,7 +151,7 @@ Restoration is deliberately manual and additive: it only re-adds the recorded pe
       '',
       'This setting resets to OFF whenever the bot restarts.',
     ].join('\n'),
-    components: [buttonRow(interaction.user.id, enabled)],
+    components: [buttonRow(interaction.user.id, enabled, interaction.guildId)],
     allowedMentions: { parse: [] },
   });
   return true;
