@@ -67,7 +67,7 @@ function dashboardContainer(page, data = {}) {
     ));
   } else if (page === 'create') {
     panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(
-      '**Configure the giveaway**\nSet the prize, duration, winner count, entry mode, and eligibility rules. Use the JSON field for required roles, server boost threshold, daily NRR Main Server messages, and extra weighted entries.\n\n**Entry modes:** Weighted gives eligible members their configured number of entries; Unique gives each eligible member one chance.'
+      '**Configure the giveaway**\nSet the prize, duration, winner count, and entry mode here. After publishing, every additional setting has its own editor in the management panel.\n\n**Entry modes:** Weighted gives eligible members their configured number of entries; Unique gives each eligible member one chance.'
     ));
     panel.addActionRowComponents(new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(PREFIX + 'create_modal').setLabel('Configure Giveaway').setEmoji(emoji('settings')).setStyle(ButtonStyle.Success),
@@ -140,10 +140,6 @@ async function openCreateModal(interaction) {
     new ActionRowBuilder().addComponents(new TextInputBuilder()
       .setCustomId('entry_mode').setLabel('Entry mode: weighted or unique').setStyle(TextInputStyle.Short)
       .setPlaceholder('weighted or unique').setMaxLength(10).setValue('weighted').setRequired(true)),
-    new ActionRowBuilder().addComponents(new TextInputBuilder()
-      .setCustomId('eligibility').setLabel('Eligibility settings (JSON)').setStyle(TextInputStyle.Paragraph)
-      .setPlaceholder('{"requiredRoles":[],"requiredBoosts":0,"dailyMessages":0,"extraEntries":1}')
-      .setMaxLength(1000).setRequired(false)),
   );
   return interaction.showModal(modal);
 }
@@ -186,24 +182,7 @@ async function createFromModal(interaction) {
   const durationText = interaction.fields.getTextInputValue('duration').trim();
   const winnersText = interaction.fields.getTextInputValue('winners').trim();
   const entryMode = interaction.fields.getTextInputValue('entry_mode').trim().toLowerCase();
-  const eligibilityText = interaction.fields.getTextInputValue('eligibility').trim();
-  let eligibility = { requiredRoles: [], requiredBoosts: 0, dailyMessages: 0, extraEntries: 1 };
-  if (eligibilityText) {
-    try {
-      const parsed = JSON.parse(eligibilityText);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-      eligibility = { ...eligibility, ...parsed };
-      if (!Array.isArray(eligibility.requiredRoles) ||
-          eligibility.requiredRoles.some(id => typeof id !== 'string' || !/^\d{17,22}$/.test(id)) ||
-          !Number.isInteger(eligibility.requiredBoosts) || eligibility.requiredBoosts < 0 || eligibility.requiredBoosts > 100 ||
-          !Number.isInteger(eligibility.dailyMessages) || eligibility.dailyMessages < 0 || eligibility.dailyMessages > 100000 ||
-          !Number.isInteger(eligibility.extraEntries) || eligibility.extraEntries < 1 || eligibility.extraEntries > 10000) {
-        throw new Error();
-      }
-    } catch {
-      return interaction.reply({ content: '❌ Eligibility JSON is invalid. Use requiredRoles (array of role IDs), requiredBoosts, dailyMessages, and extraEntries as whole numbers.', ephemeral: true });
-    }
-  }
+  const eligibility = { requiredRoles: [], requiredBoosts: 0, dailyMessages: 0, extraEntries: 1, winnerRoleIds: [] };
   const winnerCount = Number(winnersText);
   if (!prize || !Number.isInteger(winnerCount) || winnerCount < 1 || winnerCount > 100 || !['weighted', 'unique'].includes(entryMode)) {
     return interaction.reply({ content: '❌ Enter a prize, a whole-number winner count between 1 and 100, and an entry mode of weighted or unique.', ephemeral: true });
@@ -248,7 +227,12 @@ async function createFromModal(interaction) {
     await db.recordAudit(giveaway.id, interaction.guildId, interaction.user.id, 'created', {
       prize, winnerCount, endsAt: endsAt.toISOString(), channelId: channel.id,
     }).catch(error => console.error('[Giveaways] Creation audit failed for #' + giveaway.id + ':', error));
-    await interaction.editReply('✅ Giveaway **#' + giveaway.id + '** has been published in <#' + channel.id + '>.');
+    const participants = await db.listEntries(giveaway.id, 100);
+    await interaction.editReply({
+      content: '✅ Giveaway **#' + giveaway.id + '** has been published in <#' + channel.id + '>. You can configure the remaining settings below.',
+      components: [detailContainer(giveaway, participants)],
+      flags: MessageFlags.IsComponentsV2,
+    });
   } catch (error) {
     console.error('[Giveaways] Creation failed:', error);
     await interaction.editReply(giveaway && publicMessage
