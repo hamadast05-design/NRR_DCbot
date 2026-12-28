@@ -457,7 +457,7 @@ async function openSettingModal(interaction, id, key) {
     .setTitle(('Edit ' + definition.label).slice(0, 45));
   const input = new TextInputBuilder().setCustomId('value').setLabel(definition.label.slice(0, 45))
     .setStyle(definition.max > 100 ? TextInputStyle.Paragraph : TextInputStyle.Short)
-    .setMaxLength(definition.max).setRequired(key !== 'announcementTemplate' && key !== 'winnerDmTemplate');
+    .setMaxLength(definition.max).setRequired(!['announcementTemplate','winnerDmTemplate','requiredRoles','winnerRoleIds','imageUrl'].includes(key));
   const currentValue = settingValue(giveaway, key).slice(0, definition.max);
   if (currentValue) input.setValue(currentValue);
   else if (key === 'duration') input.setValue('1h');
@@ -512,8 +512,16 @@ async function saveSetting(interaction, id, key) {
         await db.updateGiveaway(id, interaction.guildId, { channel_id: giveaway.channel_id });
         return interaction.reply({ content: '❌ I cannot publish in that channel. The original channel was restored.', ephemeral: true });
       }
-      const newMessage = await newChannel.send(publicGiveawayPayload(updated));
-      await db.setGiveawayMessage(id, newMessage.id);
+      let newMessage;
+      try {
+        newMessage = await newChannel.send(publicGiveawayPayload(updated));
+        await db.setGiveawayMessage(id, newMessage.id);
+      } catch (moveError) {
+        if (newMessage) await newMessage.delete().catch(() => {});
+        await db.updateGiveaway(id, interaction.guildId, { channel_id: giveaway.channel_id });
+        console.error('[Giveaways] Channel move failed for #' + id + ':', moveError);
+        return interaction.reply({ content: '❌ The giveaway could not be moved. Its original channel was restored.', ephemeral: true });
+      }
       if (oldMessage) await oldMessage.delete().catch(() => {});
     } else if (oldMessage) {
       await oldMessage.edit(publicGiveawayPayload(updated));
@@ -576,7 +584,7 @@ async function showParticipants(interaction, id) {
       ? entries.map((entry,index) => (index+1)+'. <@'+entry.user_id+'> · '+entry.entry_count+' entr'+(entry.entry_count===1?'y':'ies')).join('\n')
       : 'No participants yet.'));
   const row = new ActionRowBuilder();
-  if (entries.length) row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'remove_entry:' + id).setLabel('Remove participant').setStyle(ButtonStyle.Danger));
+  if (entries.length && giveaway.status === 'active') row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'remove_entry:' + id).setLabel('Remove participant').setStyle(ButtonStyle.Danger));
   row.addComponents(new ButtonBuilder().setCustomId(PREFIX + 'detail:' + id).setLabel('Back').setEmoji(emoji('back')).setStyle(ButtonStyle.Secondary));
   panel.addActionRowComponents(row);
   return interaction.update({ components: [panel], flags: MessageFlags.IsComponentsV2 });
