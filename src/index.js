@@ -40,6 +40,7 @@ const inviteLogger = require('./invite-logger');
 const { registerApplicationCommands } = require('./command-registration');
 const unverifiedRole = require('./unverified-role');
 const crustMode = require('./crust-mode');
+const roverNicknameGuard = require('./rover-nickname-guard');
 
 validate();
 
@@ -170,6 +171,7 @@ client.on(Events.GuildRoleUpdate, async (oldRole, newRole) => {
 
 client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
   await crustMode.onMemberUpdate(oldMember, newMember).catch(error => console.error('[CrustMode] Timeout restoration failed:', error));
+  try { await roverNicknameGuard.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[RoVerNicknameGuard] Member update handler failed:', error); }
   await boosterPerks.onMemberUpdate(oldMember, newMember).catch(error => console.error('Booster perk boost-session update failed:', error));
   try { await unverifiedRole.onMemberUpdate(oldMember, newMember); } catch (error) { console.error('[UnverifiedRole] Member update handler failed:', error); }
 });
