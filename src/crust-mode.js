@@ -149,18 +149,12 @@ async function removeTargetWebhooks(channel) {
   }
 }
 
-const restoredTimeouts = new Set();
+const timeoutRestoreJobs = new Map();
 
-async function onMemberUpdate(oldMember, newMember) {
-  if (!newMember?.guild || !enabledGuilds.has(newMember.guild.id)) return false;
+async function restoreTimeoutIfCrustRemoved(member, originalExpiry) {
+  if (originalExpiry <= Date.now()) return false;
 
-  const previousExpiry = oldMember.communicationDisabledUntilTimestamp;
-  const currentExpiry = newMember.communicationDisabledUntilTimestamp;
-
-  // Only react to an active timeout being cleared. Natural expiry and new timeouts are ignored.
-  if (!previousExpiry || previousExpiry <= Date.now() || currentExpiry) return false;
-
-  const botMember = newMember.guild.members.me;
+  const botMember = member.guild.members.me;
   if (!hasPermission(botMember?.permissions, PermissionFlagsBits.ViewAuditLog)) {
     console.warn('[CrustMode] Cannot verify timeout removal: missing View Audit Log.');
     return false;
@@ -173,12 +167,12 @@ async function onMemberUpdate(oldMember, newMember) {
   let confirmedByCrust = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const logs = await newMember.guild.fetchAuditLogs({
+      const logs = await member.guild.fetchAuditLogs({
         type: AuditLogEvent.MemberUpdate,
         limit: 10,
       });
       const entry = logs.entries.find(item =>
-        item.targetId === newMember.id &&
+        item.targetId === member.id &&
         (item.executorId === TARGET_USER_ID || item.executor?.id === TARGET_USER_ID) &&
         item.changes?.some(change =>
           change.key === 'communication_disabled_until' &&
@@ -199,34 +193,61 @@ async function onMemberUpdate(oldMember, newMember) {
 
   if (!confirmedByCrust) return false;
 
-  const restoreKey = newMember.guild.id + ':' + newMember.id + ':' + previousExpiry;
-  if (restoredTimeouts.has(restoreKey)) return false;
-
   try {
-    // Re-fetch to avoid overwriting a fresh timeout applied by a human moderator.
-    const currentMember = await newMember.guild.members.fetch(newMember.id);
+    // Never overwrite a newer timeout applied by a human moderator.
+    const currentMember = await member.guild.members.fetch(member.id);
     if (currentMember.communicationDisabledUntilTimestamp) return false;
 
-    const remainingMs = previousExpiry - Date.now();
+    const remainingMs = originalExpiry - Date.now();
     if (remainingMs <= 0) return false;
 
     await currentMember.timeout(
       remainingMs,
       'Crust Mode: restore the original timeout after the designated bot removed it.'
     );
-    restoredTimeouts.add(restoreKey);
-    if (restoredTimeouts.size > 5000) restoredTimeouts.clear();
-
     console.log('[CrustMode] Restored timeout removed by target bot:', {
-      guildId: newMember.guild.id,
-      userId: newMember.id,
-      originalExpiry: new Date(previousExpiry).toISOString(),
+      guildId: member.guild.id,
+      userId: member.id,
+      originalExpiry: new Date(originalExpiry).toISOString(),
     });
     return true;
   } catch (error) {
     console.error('[CrustMode] Could not restore timeout removed by target bot:', error);
     return false;
   }
+}
+
+async function onMemberUpdate(oldMember, newMember) {
+  if (!newMember?.guild || !enabledGuilds.has(newMember.guild.id)) return false;
+
+  const previousExpiry = oldMember.communicationDisabledUntilTimestamp;
+  const currentExpiry = newMember.communicationDisabledUntilTimestamp;
+
+  // Only react when an active timeout is cleared. Natural expiry and new timeouts are ignored.
+  if (!previousExpiry || previousExpiry <= Date.now() || currentExpiry) return false;
+
+  const jobKey = newMember.guild.id + ':' + newMember.id;
+  const existingJob = timeoutRestoreJobs.get(jobKey);
+  if (existingJob) {
+    // Queue another pass if Crust clears the timeout while a restoration is in progress.
+    existingJob.pendingExpiry = Math.max(existingJob.pendingExpiry || 0, previousExpiry);
+    return true;
+  }
+
+  const job = { pendingExpiry: previousExpiry };
+  timeoutRestoreJobs.set(jobKey, job);
+
+  try {
+    while (job.pendingExpiry && job.pendingExpiry > Date.now()) {
+      const expiryToRestore = job.pendingExpiry;
+      job.pendingExpiry = 0;
+      await restoreTimeoutIfCrustRemoved(newMember, expiryToRestore);
+    }
+  } finally {
+    timeoutRestoreJobs.delete(jobKey);
+  }
+
+  return true;
 }
 
 async function onWebhooksUpdate(channel) {
