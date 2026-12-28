@@ -201,8 +201,10 @@ async function createFromModal(interaction) {
   }
 
   await interaction.deferReply({ ephemeral: true });
+  let giveaway = null;
+  let publicMessage = null;
   try {
-    const giveaway = await db.createGiveaway({
+    giveaway = await db.createGiveaway({
       guildId: interaction.guildId,
       channelId: channel.id,
       hostId: interaction.user.id,
@@ -213,15 +215,26 @@ async function createFromModal(interaction) {
       createdBy: interaction.user.id,
       settings: { announcementTemplate: null, winnerDmTemplate: null, endingTemplate: null, ...eligibility },
     });
-    const message = await channel.send(publicGiveawayPayload(giveaway));
-    await db.setGiveawayMessage(giveaway.id, message.id);
+    try {
+      publicMessage = await channel.send(publicGiveawayPayload(giveaway));
+      await db.setGiveawayMessage(giveaway.id, publicMessage.id);
+    } catch (publishError) {
+      if (publicMessage) await publicMessage.delete().catch(() => {});
+      await db.cancelGiveaway(giveaway.id, interaction.guildId, interaction.user.id).catch(cancelError => {
+        console.error('[Giveaways] Failed to cancel unpublished giveaway #' + giveaway.id + ':', cancelError);
+      });
+      throw publishError;
+    }
+
     await db.recordAudit(giveaway.id, interaction.guildId, interaction.user.id, 'created', {
       prize, winnerCount, endsAt: endsAt.toISOString(), channelId: channel.id,
-    });
+    }).catch(error => console.error('[Giveaways] Creation audit failed for #' + giveaway.id + ':', error));
     await interaction.editReply('✅ Giveaway **#' + giveaway.id + '** has been published in <#' + channel.id + '>.');
   } catch (error) {
     console.error('[Giveaways] Creation failed:', error);
-    await interaction.editReply('❌ I could not create the giveaway. No public post was confirmed.');
+    await interaction.editReply(giveaway && publicMessage
+      ? '⚠️ Giveaway **#' + giveaway.id + '** was published, but a follow-up database operation failed. Staff should inspect it before relying on its controls.'
+      : '❌ I could not publish the giveaway. The unpublished database record was cancelled where possible.');
   }
 }
 
