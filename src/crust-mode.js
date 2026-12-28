@@ -139,7 +139,10 @@ async function handleInteraction(interaction) {
 
   const enabled = !enabledGuilds.has(interaction.guildId);
   if (enabled) enabledGuilds.add(interaction.guildId);
-  else enabledGuilds.delete(interaction.guildId);
+  else {
+    enabledGuilds.delete(interaction.guildId);
+    samsonEnabledGuilds.delete(interaction.guildId);
+  }
 
   await interaction.update({
     content: [
