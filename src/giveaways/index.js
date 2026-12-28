@@ -18,6 +18,7 @@ const {
 const db = require('./database');
 const sql = require('../db');
 const engine = require('./engine');
+const eligibility = require('./eligibility');
 const { config } = require('../config');
 const emojis = require('./emojis');
 const emoji = key => ({ id: emojis[key].id, name: emojis[key].name });
@@ -261,11 +262,10 @@ async function handleEntry(interaction, giveawayId) {
   }
   const dailyMessages = Number(settings.dailyMessages) || 0;
   if (dailyMessages > 0) {
-    const activity = await sql.query(`
-      SELECT COUNT(*)::int AS count FROM nrr_message_activity
-      WHERE guild_id = $1 AND user_id = $2 AND created_at >= NOW() - INTERVAL '24 hours'
-    `, [config.guildId, interaction.user.id]);
-    if (Number(activity.rows[0]?.count || 0) < dailyMessages) {
+    const eligible = await eligibility.meetsDailyMessageRequirement(
+      sql.query.bind(sql), config.guildId, interaction.user.id, dailyMessages
+    );
+    if (!eligible) {
       return interaction.reply({ content: '❌ You have not reached the required daily message activity in the NRR Main Server.', ephemeral: true });
     }
   }
