@@ -510,9 +510,14 @@ async function openImageSettingModal(interaction, id) {
   const modal = new ModalBuilder().setCustomId(PREFIX + 'setting_image_submit:' + id).setTitle('Upload giveaway image');
   modal.addLabelComponents(new LabelBuilder()
     .setLabel('Prize image')
-    .setDescription('Upload an image to display in the giveaway announcement.')
-    .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true))
+    .setDescription('Upload an image. If the upload fails, the backup URL below will be used.')
+    .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(0).setMaxValues(1).setRequired(false))
   );
+  modal.addComponents(new ActionRowBuilder().addComponents(
+    new TextInputBuilder().setCustomId('backup_url').setLabel('Backup image URL (optional)')
+      .setStyle(TextInputStyle.Short).setPlaceholder('https://example.com/image.png')
+      .setMaxLength(1000).setRequired(false)
+  ));
   return interaction.showModal(modal);
 }
 async function saveNativeSetting(interaction, id, key, values) {
@@ -549,33 +554,50 @@ async function saveUploadedImage(interaction, id) {
   const giveaway = await db.getGiveaway(id, interaction.guildId);
   if (!giveaway || giveaway.status !== 'active') return interaction.reply({ content: '❌ This giveaway is no longer editable.', ephemeral: true });
   const attachment = interaction.fields.getUploadedFiles('image')?.first();
-  if (!attachment?.url) return interaction.reply({ content: '❌ Please upload an image file.', ephemeral: true });
+  const backupUrl = interaction.fields.getTextInputValue('backup_url').trim();
+  const validBackupUrl = (() => {
+    if (!backupUrl) return null;
+    try { const url = new URL(backupUrl); return url.protocol === 'https:' ? url.toString() : null; }
+    catch { return null; }
+  })();
+  if (backupUrl && !validBackupUrl) return interaction.reply({ content: '❌ The backup image URL must be a valid HTTPS URL.', ephemeral: true });
+  if (!attachment?.url && !validBackupUrl) return interaction.reply({ content: '❌ Upload an image or provide a backup image URL.', ephemeral: true });
   await interaction.deferReply({ ephemeral: true });
   try {
-    const response = await fetch(attachment.url);
-    if (!response.ok) throw new Error('Discord upload could not be downloaded (' + response.status + ').');
-    const contentType = response.headers.get('content-type') || attachment.contentType || '';
-    if (!contentType.startsWith('image/')) throw new Error('The uploaded file is not an image.');
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('The image must be smaller than 20 MB.');
-    const filename = String(attachment.name || 'giveaway-image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+    let imageUrl = validBackupUrl;
+    let uploaded = false;
+    if (attachment?.url) {
+      try {
+        const response = await fetch(attachment.url);
+        if (!response.ok) throw new Error('Discord upload could not be downloaded (' + response.status + ').');
+        const contentType = response.headers.get('content-type') || attachment.contentType || '';
+        if (!contentType.startsWith('image/')) throw new Error('The uploaded file is not an image.');
+        const buffer = Buffer.from(await response.arrayBuffer());
+        if (!buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('The image must be smaller than 20 MB.');
+        const filename = String(attachment.name || 'giveaway-image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+        const channel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
+        const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
+        if (!message) throw new Error('The public giveaway post could not be found.');
+        const temporary = { ...giveaway, settings: { ...(giveaway.settings || {}), imageUrl: 'attachment://' + filename } };
+        await message.edit({ ...publicGiveawayPayload(temporary), files: [new AttachmentBuilder(buffer, { name: filename })] });
+        const refreshed = await message.fetch();
+        const hosted = refreshed.attachments.find(file => file.name === filename);
+        if (!hosted?.url) throw new Error('Discord did not return the uploaded image attachment.');
+        imageUrl = hosted.url;
+        uploaded = true;
+      } catch (uploadError) {
+        if (!validBackupUrl) throw uploadError;
+        console.warn('[Giveaways] Discord image upload failed; using optional backup URL for #' + id + ':', uploadError.message);
+      }
+    }
     const channel = await interaction.client.channels.fetch(giveaway.channel_id).catch(() => null);
     const message = await channel?.messages.fetch(giveaway.message_id).catch(() => null);
     if (!message) throw new Error('The public giveaway post could not be found.');
-    const temporary = { ...giveaway, settings: { ...(giveaway.settings || {}), imageUrl: 'attachment://' + filename } };
-    await message.edit({
-      ...publicGiveawayPayload(temporary),
-      files: [new AttachmentBuilder(buffer, { name: filename })],
-    });
-    const refreshed = await message.fetch();
-    const hosted = refreshed.attachments.find(file => file.name === filename);
-    if (!hosted?.url) throw new Error('Discord did not return the uploaded image attachment.');
-    const updated = await db.updateGiveaway(id, interaction.guildId, {
-      settings: { ...(giveaway.settings || {}), imageUrl: hosted.url },
-    });
+    if (!uploaded) await message.edit(publicGiveawayPayload({ ...giveaway, settings: { ...(giveaway.settings || {}), imageUrl } }));
+    const updated = await db.updateGiveaway(id, interaction.guildId, { settings: { ...(giveaway.settings || {}), imageUrl } });
     if (!updated) throw new Error('The image was posted, but its URL could not be saved to the giveaway.');
-    await db.recordAudit(id, interaction.guildId, interaction.user.id, 'setting_updated', { key: 'imageUrl', uploaded: true });
-    return interaction.editReply({ content: '✅ Giveaway image uploaded and saved.' });
+    await db.recordAudit(id, interaction.guildId, interaction.user.id, 'setting_updated', { key: 'imageUrl', uploaded, backupUrlUsed: !uploaded });
+    return interaction.editReply({ content: uploaded ? '✅ Giveaway image uploaded and saved.' : '✅ Backup image URL saved and displayed.' });
   } catch (error) {
     console.error('[Giveaways] Image upload failed for #' + id + ':', error);
     return interaction.editReply({ content: '❌ Image upload failed: ' + (error.message || 'Unknown error') });
