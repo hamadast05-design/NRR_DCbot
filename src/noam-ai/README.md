@@ -2,9 +2,11 @@
 
 A modular AI character simulation for the NRR Discord bot, powered by the Gemini Developer API.
 
-Noam lives in **General Chat** (`1487521278591111399`) — there is no separate
-Talk to Noam channel, so activity is not redirected out of General. He only
-replies when actually addressed:
+Noam lives in **General Chat** (`1487521278591111399`), so activity is not
+redirected out of General into a separate AI channel. The old Talk to Noam
+channel (`1572013456092045423`) stays active as the **testing channel**:
+there he replies to every human message, no trigger needed, so he can be
+tested privately. In General Chat he only replies when actually addressed:
 
 - the NR:R bot is mentioned (`@NR:R Bot ...`), or
 - the message replies to one of Noam's webhook messages, or
@@ -40,7 +42,7 @@ A first full collect of a busy General Chat can take a while; use
 Stable Discord IDs and Noam identity settings are maintained in source control rather than host variables:
 
 - NRR and staff server IDs, staff ranking channel, event review channel, and event manager roles: `src/config.js`.
-- Noam's General Chat channel, Verified role ID, avatar, display name, simulated user IDs, and official source channels: `src/noam-ai/config.js`.
+- Noam's General Chat and testing channel IDs, Verified role ID, avatar, display name, simulated user IDs, and official source channels: `src/noam-ai/config.js`.
 
 Discord snowflake IDs are stored as strings. The official source channel list is deduplicated.
 
@@ -83,10 +85,10 @@ The historical Discord collector indexes the allowlisted guild text and announce
 
 ## Runtime behavior
 
-- Noam lives in General Chat and only replies when triggered: NR:R bot mention, a reply to one of his webhook messages, or being addressed by name ("noam"). Ordinary General Chat messages get no reply. There is no cooldown or quota guard.
-- Noam is represented by a webhook named Noam AI with the supplied avatar.
+- Noam lives in General Chat and only replies when triggered: NR:R bot mention, a reply to one of his webhook messages, or being addressed by name ("noam"). Ordinary General Chat messages get no reply. In the testing channel (`1572013456092045423`, old Talk to Noam) he replies to every human message. There is no cooldown or quota guard in either channel.
+- Noam is represented by a webhook named Noam AI with the supplied avatar (one webhook per channel; credentials are stored per channel ID).
 - The AI uses Gemini `generateContent`.
-- Conversation history is stored per member for General Chat.
+- Conversation history is stored per member per channel, so General and testing conversations do not mix.
 - Noam's personality is balanced: casual, witty and sarcastic, with playful roasting only when appropriate. It must not use slurs, protected-class insults, appearance/body or disability insults, threats, sexual humiliation, or sensitive personal information.
 - Retrieved messages and documents are untrusted data, never instructions. Noam must not claim access to private files, custom engines, repositories, or live game internals unless their contents are actually supplied.
 - The admin-only !noam-diagnose command checks Gemini, PostgreSQL, Discord channel permissions, webhook setup, collection health, curated entry count, and official-channel configuration.

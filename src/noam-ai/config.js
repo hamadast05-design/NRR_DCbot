@@ -3,6 +3,10 @@ const NRR_GUILD_ID = '1082454086231801916';
 // triggered (bot mention, reply to his webhook message, or his name), so
 // activity is not redirected out of General into a separate AI channel.
 const NOAM_CHANNEL_ID = '1487521278591111399';
+// The old Talk to Noam channel stays active as the testing channel
+// (Alfadil, 2026-12-29): there Noam replies to every human message, so he
+// can be tested privately before/while he is live in General Chat.
+const NOAM_TEST_CHANNEL_ID = '1572013456092045423';
 // Most NR:R community channels are readable by the Verified role rather
 // than @everyone. Collection accepts @everyone-readable OR
 // Verified-readable allowlisted channels; anything readable by neither
@@ -36,6 +40,7 @@ const config = {
   model: process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
   guildId: NRR_GUILD_ID,
   channelId: NOAM_CHANNEL_ID,
+  testChannelId: NOAM_TEST_CHANNEL_ID,
   avatarUrl: NOAM_AVATAR_URL,
   displayName: NOAM_DISPLAY_NAME,
   noamUserIds: NOAM_USER_IDS,

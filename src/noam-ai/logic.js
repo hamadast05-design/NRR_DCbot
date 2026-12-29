@@ -45,6 +45,17 @@ function detectNoamTrigger({
   };
 }
 
+// Two chat homes with different behaviour:
+// - General Chat ('general'): trigger-only, never answer every message.
+// - Testing channel ('testing', old Talk to Noam): answer every human
+//   message, no trigger needed.
+// Anything else is not a Noam chat channel.
+function noamChannelMode(channelId, { channelId: generalId, testChannelId } = {}) {
+  if (channelId && testChannelId && String(channelId) === String(testChannelId)) return 'testing';
+  if (channelId && generalId && String(channelId) === String(generalId)) return 'general';
+  return null;
+}
+
 function normalizeForDedupe(content) {
   return String(content || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -153,6 +164,7 @@ module.exports = {
   NOAM_NAME_PATTERN,
   stripBotMention,
   detectNoamTrigger,
+  noamChannelMode,
   isUsableStyleExample,
   selectStyleExamples,
   mergeRecentContext,

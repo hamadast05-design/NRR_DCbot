@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   detectNoamTrigger,
+  noamChannelMode,
   isUsableStyleExample,
   selectStyleExamples,
   mergeRecentContext,
@@ -208,4 +209,13 @@ test('uncapped backfill stops when the pagination cursor does not advance', asyn
   const result = await collector.backfill(guild);
   // First page (100) + one repeated page detected by the cursor guard.
   assert.ok(result.scanned <= 200, `scanned ${result.scanned}`);
+});
+
+test('channel mode: General is trigger-only, testing answers everything, others silent', () => {
+  const cfg = { channelId: '1487521278591111399', testChannelId: '1572013456092045423' };
+  assert.equal(noamChannelMode('1487521278591111399', cfg), 'general');
+  assert.equal(noamChannelMode('1572013456092045423', cfg), 'testing');
+  assert.equal(noamChannelMode('999999999999999999', cfg), null);
+  assert.equal(noamChannelMode(null, cfg), null);
+  assert.equal(noamChannelMode('1487521278591111399', {}), null);
 });

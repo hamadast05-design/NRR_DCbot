@@ -5,11 +5,13 @@ const store = require('./database');
 const collector = require('./collector');
 const ai = require('./ai');
 const ranking = require('./ranking');
-const { detectNoamTrigger } = require('./logic');
+const { detectNoamTrigger, noamChannelMode, stripBotMention } = require('./logic');
 // No cooldown and no quota guard (Alfadil, 2026-12-29): every trigger in
 // General Chat gets a reply. There is also no in-flight per-user dedupe.
 const webhookCache=new Map();
-let noamWebhookId=null;
+// Webhook IDs are per channel (General and testing each have their own
+// Noam webhook), so track them per channel ID, never as one global.
+const noamWebhookIds=new Map();
 
 async function migrate(){await store.migrate();}
 function isManager(message){return Boolean(message.member?.permissions?.has(PermissionFlagsBits.ManageGuild));}
@@ -18,13 +20,13 @@ async function getWebhook(channel){
   const saved=await store.getWebhookCredentials(channel.id);
   if(saved?.webhook_id&&saved?.webhook_token){
     const client=new WebhookClient({id:saved.webhook_id,token:saved.webhook_token});
-    noamWebhookId=saved.webhook_id;
+    noamWebhookIds.set(channel.id,saved.webhook_id);
     webhookCache.set(channel.id,client);
     return client;
   }
-  const created=await channel.createWebhook({name:'Noam AI',reason:'Noam AI character webhook (General Chat)'});
+  const created=await channel.createWebhook({name:'Noam AI',reason:'Noam AI character webhook'});
   if(!created.token) throw new Error('Discord did not return a webhook token.');
-  noamWebhookId=created.id;
+  noamWebhookIds.set(channel.id,created.id);
   await store.saveWebhookCredentials(channel.id,created.id,created.token);
   const client=new WebhookClient({id:created.id,token:created.token});
   webhookCache.set(channel.id,client);
@@ -138,21 +140,22 @@ async function runDiagnostics(message) {
   }
   lines.push('Directory search function: '+(typeof store.searchDirectory==='function'?'✅ exported':'❌ missing export'));
   lines.push('Knowledge search function: '+(typeof store.searchKnowledge==='function'?'✅ exported':'❌ missing export'));
-  try {
-    const channel=await message.guild.channels.fetch(config.channelId);
-    if(!channel?.isTextBased()) lines.push('Discord channel: ❌ Configured Noam channel is missing or not text-based');
-    else {
-      const me=message.guild.members.me;
-      const perms=me?channel.permissionsFor(me):null;
-      const canView=Boolean(perms?.has(PermissionFlagsBits.ViewChannel));
-      const canSend=Boolean(perms?.has(PermissionFlagsBits.SendMessages));
-      const canHistory=Boolean(perms?.has(PermissionFlagsBits.ReadMessageHistory));
-      lines.push('Discord channel: '+(canView&&canSend?'✅ General Chat view and send permissions OK':'❌ Missing View Channel or Send Messages in General Chat'));
-      lines.push('Message history permission: '+(canHistory?'✅ Available':'⚠️ Missing Read Message History'));
-      const hook=await store.getWebhookCredentials(channel.id);
-      lines.push('Webhook: '+(hook?.webhook_id&&hook?.webhook_token?'✅ Saved credentials found':(perms?.has(PermissionFlagsBits.ManageWebhooks)?'⚠️ No saved webhook; bot can create and save one on its first reply':'❌ No saved webhook and Manage Webhooks is missing')));
-    }
-  } catch(error) { lines.push('Discord channel: ❌ '+String(error?.message||error).slice(0,160)); }
+  for(const [label,channelId] of [['General Chat',config.channelId],['Testing channel',config.testChannelId]]){
+    try {
+      const channel=await message.guild.channels.fetch(channelId);
+      if(!channel?.isTextBased()) lines.push(label+': ❌ Configured channel is missing or not text-based');
+      else {
+        const me=message.guild.members.me;
+        const perms=me?channel.permissionsFor(me):null;
+        const canView=Boolean(perms?.has(PermissionFlagsBits.ViewChannel));
+        const canSend=Boolean(perms?.has(PermissionFlagsBits.SendMessages));
+        const canHistory=Boolean(perms?.has(PermissionFlagsBits.ReadMessageHistory));
+        lines.push(label+': '+(canView&&canSend?'✅ View and send permissions OK':'❌ Missing View Channel or Send Messages')+(canHistory?'':' ⚠️ Missing Read Message History'));
+        const hook=await store.getWebhookCredentials(channel.id);
+        lines.push(label+' webhook: '+(hook?.webhook_id&&hook?.webhook_token?'✅ Saved credentials found':(perms?.has(PermissionFlagsBits.ManageWebhooks)?'⚠️ No saved webhook; bot can create and save one on its first reply':'❌ No saved webhook and Manage Webhooks is missing')));
+      }
+    } catch(error) { lines.push(label+': ❌ '+String(error?.message||error).slice(0,160)); }
+  }
   try {
     const stats=await store.collectionStats();
     lines.push('Knowledge database: ✅ '+Number(stats.total||0).toLocaleString()+' Discord messages; '+Number(stats.channels||0)+' channels; '+Number(stats.curated_count||0)+' curated entries');
@@ -222,10 +225,11 @@ async function resolveTrigger(message){
     // Replying to one of Noam's webhook messages also triggers him. Only
     // replies pay for the extra fetch, and only in General Chat.
     try{
-      if(!noamWebhookId){
-        const saved=await store.getWebhookCredentials(config.channelId).catch(()=>null);
-        if(saved?.webhook_id) noamWebhookId=saved.webhook_id;
+      if(!noamWebhookIds.has(message.channelId)){
+        const saved=await store.getWebhookCredentials(message.channelId).catch(()=>null);
+        if(saved?.webhook_id) noamWebhookIds.set(message.channelId,saved.webhook_id);
       }
+      const noamWebhookId=noamWebhookIds.get(message.channelId)||null;
       const referenced=await message.channel.messages.fetch(message.reference.messageId).catch(()=>null);
       if(referenced?.webhookId){
         trigger=detectNoamTrigger({content:message.content,botUserId,mentionedUserIds,
@@ -238,13 +242,23 @@ async function resolveTrigger(message){
   return trigger;
 }
 async function handleChat(message){
-  if(!message.guild||message.guild.id!==config.guildId||message.channelId!==config.channelId) return false;
+  if(!message.guild||message.guild.id!==config.guildId) return false;
+  const mode=noamChannelMode(message.channelId,config);
+  if(!mode) return false;
   if(message.author.bot||message.webhookId||!message.content?.trim()) return false;
   // General Chat: stay silent unless actually addressed (bot mention,
-  // reply to a Noam webhook message, or his name). Opt-out / not-configured
-  // notices likewise only go to members who triggered him.
-  const trigger=await resolveTrigger(message);
-  if(!trigger.triggered) return false;
+  // reply to a Noam webhook message, or his name). Testing channel (old
+  // Talk to Noam): every human message gets a reply, no trigger needed.
+  // Opt-out / not-configured notices follow the same rule: in General only
+  // for members who triggered him, in testing for every message.
+  let trigger;
+  if(mode==='testing'){
+    trigger={triggered:true,reason:'testing-channel',
+      question:stripBotMention(message.content,message.client?.user?.id||null)};
+  } else {
+    trigger=await resolveTrigger(message);
+    if(!trigger.triggered) return false;
+  }
   const question=trigger.question;
   if(await store.isOptedOut(message.author.id)){
     await message.reply({content:'You have opted out of Noam AI data processing. Use !noam-optin if you want to participate again.',allowedMentions:{parse:[]}});
