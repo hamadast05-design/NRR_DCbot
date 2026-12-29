@@ -6,7 +6,7 @@
 // sensitive-content filtering, opt-out checks, edit/delete sync, bounded
 // backfill — reused by every feature that learns from community messages:
 //   - src/muse-feedback  (community feedback for Muse)
-//   - src/noam-ai        (planned: Noam knowledge collection, PR #2)
+//   - src/noam-ai        (Noam knowledge collection; uncapped backfill)
 //   - src/game-advice    (planned: gameplay tips, PR #3)
 //
 // Each feature keeps its own config (switches, allowlist, notice gate), its
@@ -81,8 +81,11 @@ function createCollector({
   channelIds = [],
   guildId = null,
   store,
+  // Finite defaults keep muse-feedback / game-advice bounded. Passing
+  // null for either cap means uncapped (Noam: full allowlisted history).
   backfillMaxDays = 30,
   backfillMaxPerChannel = 1000,
+  backfillPageDelayMs = 0,
   maxContentLength = 4000,
 } = {}) {
   if (!store) throw new Error('createCollector requires a store');
@@ -111,12 +114,20 @@ function createCollector({
     return store.deleteMessage(message.id);
   }
 
-  // Bounded historical backfill for allowlisted channels. Callers enforce
-  // admin permission; this enforces readiness, caps, eligibility, opt-outs.
+  // Historical backfill for allowlisted channels. Callers enforce admin
+  // permission; this enforces readiness, caps (when finite), eligibility,
+  // and opt-outs. With null caps it walks the full channel history:
+  // pagination always advances via the oldest message ID of each page
+  // (a non-advancing cursor stops the walk), pages are paced when
+  // backfillPageDelayMs is set, and upserts make re-runs idempotent, so
+  // an interrupted uncapped collect is resumed simply by running it again.
   async function backfill(guild, { days } = {}) {
     if (!isReady()) return { stored: 0, scanned: 0, reason: 'collection-not-ready' };
-    const boundedDays = Math.min(backfillMaxDays, Math.max(1, Number.parseInt(days, 10) || 7));
-    const cutoff = Date.now() - boundedDays * 24 * 60 * 60 * 1000;
+    const uncappedDays = backfillMaxDays === null || backfillMaxDays === Infinity;
+    const uncappedPerChannel = backfillMaxPerChannel === null || backfillMaxPerChannel === Infinity;
+    const boundedDays = uncappedDays ? null
+      : Math.min(backfillMaxDays, Math.max(1, Number.parseInt(days, 10) || 7));
+    const cutoff = uncappedDays ? null : Date.now() - boundedDays * 24 * 60 * 60 * 1000;
     const optOutCache = new Map();
     let stored = 0;
     let scanned = 0;
@@ -127,14 +138,16 @@ function createCollector({
       if (!channel?.messages?.fetch) continue;
       let before;
       let channelStored = 0;
-      while (channelStored < backfillMaxPerChannel) {
+      const seenCursors = new Set();
+      while (uncappedPerChannel || channelStored < backfillMaxPerChannel) {
         const batch = await channel.messages.fetch({ limit: 100, before }).catch(() => null);
         if (!batch || batch.size === 0) break;
         let reachedCutoff = false;
+        let oldestId = null;
         for (const message of batch.values()) {
           scanned += 1;
-          before = message.id;
-          if (message.createdTimestamp < cutoff) { reachedCutoff = true; continue; }
+          oldestId = message.id;
+          if (cutoff !== null && message.createdTimestamp < cutoff) { reachedCutoff = true; continue; }
           if (!isEligibleMessage(message, eligibility)) continue;
           if (!optOutCache.has(message.author.id)) {
             optOutCache.set(message.author.id, await store.isOptedOut(message.author.id));
@@ -143,9 +156,17 @@ function createCollector({
           await store.storeMessage(serializeMessage(message, { maxContentLength }));
           stored += 1;
           channelStored += 1;
-          if (channelStored >= backfillMaxPerChannel) break;
+          if (!uncappedPerChannel && channelStored >= backfillMaxPerChannel) break;
         }
         if (reachedCutoff || batch.size < 100) break;
+        // Cursor must strictly advance; a repeated page would loop forever
+        // on an uncapped walk.
+        if (!oldestId || oldestId === before || seenCursors.has(oldestId)) break;
+        seenCursors.add(oldestId);
+        before = oldestId;
+        if (backfillPageDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, backfillPageDelayMs));
+        }
       }
     }
     return { stored, scanned, days: boundedDays };

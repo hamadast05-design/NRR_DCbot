@@ -1,5 +1,6 @@
 const db = require('../db');
 const { config } = require('./config');
+const { selectStyleExamples, mergeRecentContext } = require('./logic');
 
 async function migrate() {
   await db.query(`
@@ -12,6 +13,8 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS idx_noam_knowledge_search ON noam_knowledge_messages USING GIN(search_vector);
     CREATE INDEX IF NOT EXISTS idx_noam_knowledge_user_date ON noam_knowledge_messages(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_noam_knowledge_channel_date ON noam_knowledge_messages(channel_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_noam_knowledge_guild_date ON noam_knowledge_messages(guild_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_noam_knowledge_noam_date ON noam_knowledge_messages(guild_id, created_at DESC) WHERE is_noam;
     CREATE TABLE IF NOT EXISTS noam_ai_curated_knowledge (
       id BIGSERIAL PRIMARY KEY,
       guild_id TEXT NOT NULL,
@@ -149,7 +152,7 @@ async function searchKnowledge(guildId, queryText, limit=10, officialChannelIds=
     message_hits AS (
       SELECT m.username,m.user_id,m.content,m.created_at,m.is_noam,
         CASE WHEN m.channel_id=ANY($4::text[]) THEN 'official_discord' ELSE 'community_history' END AS source_type,
-        CASE WHEN m.channel_id=ANY($4::text[]) THEN 'Official NRR Discord channel' ELSE 'Public Discord history' END AS source_label,
+        CASE WHEN m.channel_id=ANY($4::text[]) THEN 'Official NRR Discord channel' ELSE 'Community Discord history' END AS source_label,
         ts_rank(m.search_vector,q.tsq) *
           CASE WHEN m.channel_id=ANY($4::text[]) THEN 2.5 ELSE 1.0 END AS relevance
       FROM noam_knowledge_messages m CROSS JOIN q
@@ -239,11 +242,78 @@ async function searchDirectory(guildId,queryText,limit=12) {
 }
 async function recentNoamMessages(guildId,noamIds,limit=8) {
   const r=await db.query(`
-    SELECT username,content,created_at FROM noam_knowledge_messages
+    SELECT message_id,username,content,created_at FROM noam_knowledge_messages
     WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
     ORDER BY created_at DESC LIMIT $3
   `,[guildId,noamIds,limit]);
   return r.rows;
+}
+
+// Diverse style sample: candidate pools of Noam's recent messages,
+// keyword-relevant messages, and a length-varied spread across his whole
+// collected history, merged and selected in logic.js (filtering commands /
+// link-only / very short, deduping, balancing relevance/recency/length).
+async function noamStyleExamples(guildId,noamIds,question='',limit=20) {
+  const tsQuery=buildSearchQuery(question);
+  const pools=await Promise.all([
+    db.query(`
+      SELECT message_id,username,content,created_at,'recent' AS source_pool
+      FROM noam_knowledge_messages
+      WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
+      ORDER BY created_at DESC LIMIT 60
+    `,[guildId,noamIds]),
+    tsQuery ? db.query(`
+      SELECT message_id,username,content,created_at,'relevant' AS source_pool
+      FROM noam_knowledge_messages
+      WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
+        AND search_vector @@ to_tsquery('simple',$3)
+      ORDER BY ts_rank(search_vector,to_tsquery('simple',$3)) DESC,created_at DESC LIMIT 60
+    `,[guildId,noamIds,tsQuery]) : Promise.resolve({rows:[]}),
+    db.query(`
+      (SELECT message_id,username,content,created_at,'varied' AS source_pool
+       FROM noam_knowledge_messages
+       WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
+         AND length(content) BETWEEN 12 AND 60
+       ORDER BY created_at DESC LIMIT 25)
+      UNION ALL
+      (SELECT message_id,username,content,created_at,'varied' AS source_pool
+       FROM noam_knowledge_messages
+       WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
+         AND length(content) BETWEEN 61 AND 180
+       ORDER BY created_at DESC LIMIT 25)
+      UNION ALL
+      (SELECT message_id,username,content,created_at,'varied' AS source_pool
+       FROM noam_knowledge_messages
+       WHERE guild_id=$1 AND user_id=ANY($2::text[]) AND is_noam=TRUE
+         AND length(content) > 180
+       ORDER BY created_at DESC LIMIT 25)
+    `,[guildId,noamIds]),
+  ]);
+  const candidates=pools.flatMap(pool=>pool.rows||[]);
+  return selectStyleExamples(candidates,{question,limit});
+}
+
+// Recent-message layer: keyword-relevant community messages from the last
+// 72 hours plus the latest messages in General Chat, so Noam can analyse
+// what is happening now instead of only relying on the historical export.
+async function recentContextMessages(guildId,question='',channelId=null,excludeMessageId=null,limit=12) {
+  const tsQuery=buildSearchQuery(question);
+  const [relevant,latest]=await Promise.all([
+    tsQuery ? db.query(`
+      SELECT message_id,username,content,created_at,channel_id
+      FROM noam_knowledge_messages
+      WHERE guild_id=$1 AND created_at >= NOW() - INTERVAL '72 hours'
+        AND search_vector @@ to_tsquery('simple',$2)
+      ORDER BY ts_rank(search_vector,to_tsquery('simple',$2)) DESC,created_at DESC LIMIT 8
+    `,[guildId,tsQuery]) : Promise.resolve({rows:[]}),
+    channelId ? db.query(`
+      SELECT message_id,username,content,created_at,channel_id
+      FROM noam_knowledge_messages
+      WHERE guild_id=$1 AND channel_id=$2
+      ORDER BY created_at DESC LIMIT 8
+    `,[guildId,channelId]) : Promise.resolve({rows:[]}),
+  ]);
+  return mergeRecentContext(relevant.rows,latest.rows,{limit,excludeMessageId});
 }
 async function getHistory(channelId,userId) {
   const r=await db.query('SELECT history FROM noam_ai_conversations WHERE channel_id=$1 AND user_id=$2',[channelId,userId]);
@@ -356,4 +426,4 @@ module.exports={migrate,storeMessages,isOptedOut,optOut,optIn,deleteMessage,sear
   listCuratedKnowledge,deleteCuratedKnowledge,recentNoamMessages,getHistory,saveHistory,getWebhookCredentials,
   saveWebhookCredentials,collectionStats,getCollectionState,registerCollectionTarget,updateCollectionState,
   databaseCheck,databaseDiagnostics,clearCollectionErrors,recordCollectionError,upsertDirectoryMember,listDirectoryMembers,
-  deleteDirectoryMember,searchDirectory};
+  deleteDirectoryMember,searchDirectory,noamStyleExamples,recentContextMessages};

@@ -5,7 +5,13 @@ const store = require('./database');
 const collector = require('./collector');
 const ai = require('./ai');
 const ranking = require('./ranking');
-const cooldowns=new Map(), activeUsers=new Set(), webhookCache=new Map();
+const { detectNoamTrigger, noamChannelMode, stripBotMention } = require('./logic');
+// No cooldown and no quota guard (Alfadil, 2026-12-29): every trigger in
+// General Chat gets a reply. There is also no in-flight per-user dedupe.
+const webhookCache=new Map();
+// Webhook IDs are per channel (General and testing each have their own
+// Noam webhook), so track them per channel ID, never as one global.
+const noamWebhookIds=new Map();
 
 async function migrate(){await store.migrate();}
 function isManager(message){return Boolean(message.member?.permissions?.has(PermissionFlagsBits.ManageGuild));}
@@ -14,11 +20,13 @@ async function getWebhook(channel){
   const saved=await store.getWebhookCredentials(channel.id);
   if(saved?.webhook_id&&saved?.webhook_token){
     const client=new WebhookClient({id:saved.webhook_id,token:saved.webhook_token});
+    noamWebhookIds.set(channel.id,saved.webhook_id);
     webhookCache.set(channel.id,client);
     return client;
   }
-  const created=await channel.createWebhook({name:'Noam AI',reason:'Talk to Noam AI character webhook'});
+  const created=await channel.createWebhook({name:'Noam AI',reason:'Noam AI character webhook'});
   if(!created.token) throw new Error('Discord did not return a webhook token.');
+  noamWebhookIds.set(channel.id,created.id);
   await store.saveWebhookCredentials(channel.id,created.id,created.token);
   const client=new WebhookClient({id:created.id,token:created.token});
   webhookCache.set(channel.id,client);
@@ -37,7 +45,7 @@ async function handleOptCommands(message){
   }
   if(command==='!noam-optin'){
     await store.optIn(message.author.id);
-    await message.reply({content:'✅ You have opted back in. New eligible public messages may be included while collection is enabled. Deleted history will not be restored.',allowedMentions:{parse:[]}});
+    await message.reply({content:'✅ You have opted back in. New eligible community messages may be included while collection is enabled. Deleted history will not be restored.',allowedMentions:{parse:[]}});
     return true;
   }
   return false;
@@ -119,7 +127,7 @@ async function handleDirectoryCommands(message,command) {
 }
 async function runDiagnostics(message) {
   const lines=['**Noam AI diagnostics**'];
-  lines.push('Configuration: '+(config.enabled?'✅ API key and model variables are present':'❌ GEMINI_API_KEY or GEMINI_MODEL is missing'));
+  lines.push('Configuration: '+(config.enabled?'✅ GEMINI_API_KEY is present (model: '+config.model+')':'❌ GEMINI_API_KEY is missing'));
   try {
     const dbHealth=await store.databaseCheck();
     lines.push('PostgreSQL: ✅ Connected ('+dbHealth.database_name+'/'+dbHealth.schema_name+')');
@@ -132,21 +140,22 @@ async function runDiagnostics(message) {
   }
   lines.push('Directory search function: '+(typeof store.searchDirectory==='function'?'✅ exported':'❌ missing export'));
   lines.push('Knowledge search function: '+(typeof store.searchKnowledge==='function'?'✅ exported':'❌ missing export'));
-  try {
-    const channel=await message.guild.channels.fetch(config.channelId);
-    if(!channel?.isTextBased()) lines.push('Discord channel: ❌ Configured Noam channel is missing or not text-based');
-    else {
-      const me=message.guild.members.me;
-      const perms=me?channel.permissionsFor(me):null;
-      const canView=Boolean(perms?.has(PermissionFlagsBits.ViewChannel));
-      const canSend=Boolean(perms?.has(PermissionFlagsBits.SendMessages));
-      const canHistory=Boolean(perms?.has(PermissionFlagsBits.ReadMessageHistory));
-      lines.push('Discord channel: '+(canView&&canSend?'✅ View and send permissions OK':'❌ Missing View Channel or Send Messages'));
-      lines.push('Message history permission: '+(canHistory?'✅ Available':'⚠️ Missing Read Message History'));
-      const hook=await store.getWebhookCredentials(channel.id);
-      lines.push('Webhook: '+(hook?.webhook_id&&hook?.webhook_token?'✅ Saved credentials found':(perms?.has(PermissionFlagsBits.ManageWebhooks)?'⚠️ No saved webhook; bot can create and save one on its first reply':'❌ No saved webhook and Manage Webhooks is missing')));
-    }
-  } catch(error) { lines.push('Discord channel: ❌ '+String(error?.message||error).slice(0,160)); }
+  for(const [label,channelId] of [['General Chat',config.channelId],['Testing channel',config.testChannelId]]){
+    try {
+      const channel=await message.guild.channels.fetch(channelId);
+      if(!channel?.isTextBased()) lines.push(label+': ❌ Configured channel is missing or not text-based');
+      else {
+        const me=message.guild.members.me;
+        const perms=me?channel.permissionsFor(me):null;
+        const canView=Boolean(perms?.has(PermissionFlagsBits.ViewChannel));
+        const canSend=Boolean(perms?.has(PermissionFlagsBits.SendMessages));
+        const canHistory=Boolean(perms?.has(PermissionFlagsBits.ReadMessageHistory));
+        lines.push(label+': '+(canView&&canSend?'✅ View and send permissions OK':'❌ Missing View Channel or Send Messages')+(canHistory?'':' ⚠️ Missing Read Message History'));
+        const hook=await store.getWebhookCredentials(channel.id);
+        lines.push(label+' webhook: '+(hook?.webhook_id&&hook?.webhook_token?'✅ Saved credentials found':(perms?.has(PermissionFlagsBits.ManageWebhooks)?'⚠️ No saved webhook; bot can create and save one on its first reply':'❌ No saved webhook and Manage Webhooks is missing')));
+      }
+    } catch(error) { lines.push(label+': ❌ '+String(error?.message||error).slice(0,160)); }
+  }
   try {
     const stats=await store.collectionStats();
     lines.push('Knowledge database: ✅ '+Number(stats.total||0).toLocaleString()+' Discord messages; '+Number(stats.channels||0)+' channels; '+Number(stats.curated_count||0)+' curated entries');
@@ -195,21 +204,62 @@ async function handleAdminCommands(message){
     return true;
   }
   if(!config.collectionNoticeAcknowledged){
-    await message.reply({content:'Historical collection is locked until the server-wide data-use notice has been published. After publishing it, set NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true in Railway and redeploy.',allowedMentions:{parse:[]}});
+    await message.reply({content:'Historical collection is locked until the server-wide data-use notice has been published. After publishing it, set NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true in the host variables and redeploy.',allowedMentions:{parse:[]}});
     return true;
   }
   if(!config.collectionChannelIds?.length){
-    await message.reply({content:'Historical collection is locked until NOAM_COLLECTION_CHANNEL_IDS lists the public channels Noam may index (comma-separated channel IDs in Railway, then redeploy). Collection is allowlist-based; it no longer crawls every public channel.',allowedMentions:{parse:[]}});
+    await message.reply({content:'Historical collection is locked until NOAM_COLLECTION_CHANNEL_IDS lists the community channels Noam may index (comma-separated channel IDs in the host variables, then redeploy). Collection is allowlist-based and only accepts @everyone- or Verified-readable channels.',allowedMentions:{parse:[]}});
     return true;
   }
-  await message.reply({content:'⏳ Starting historical collection of allowlisted public channels in the background. Use !noam-status to check progress.',allowedMentions:{parse:[]}});
+  await message.reply({content:'⏳ Starting uncapped historical collection of allowlisted community channels (full history) in the background. Use !noam-status to check progress.',allowedMentions:{parse:[]}});
   collector.collectGuild(message.guild).then(result=>console.log('[NoamAI] Historical collection finished:',result))
     .catch(error=>console.error('[NoamAI] Historical collection failed:',error));
   return true;
 }
+async function resolveTrigger(message){
+  const botUserId=message.client?.user?.id||null;
+  const mentionedUserIds=message.mentions?.users
+    ? [...message.mentions.users.keys()] : [];
+  let trigger=detectNoamTrigger({content:message.content,botUserId,mentionedUserIds});
+  if(!trigger.triggered&&message.reference?.messageId){
+    // Replying to one of Noam's webhook messages also triggers him. Only
+    // replies pay for the extra fetch, and only in General Chat.
+    try{
+      if(!noamWebhookIds.has(message.channelId)){
+        const saved=await store.getWebhookCredentials(message.channelId).catch(()=>null);
+        if(saved?.webhook_id) noamWebhookIds.set(message.channelId,saved.webhook_id);
+      }
+      const noamWebhookId=noamWebhookIds.get(message.channelId)||null;
+      const referenced=await message.channel.messages.fetch(message.reference.messageId).catch(()=>null);
+      if(referenced?.webhookId){
+        trigger=detectNoamTrigger({content:message.content,botUserId,mentionedUserIds,
+          repliedToWebhookId:referenced.webhookId,noamWebhookId});
+      }
+    }catch(error){
+      console.error('[NoamAI] Reply-trigger check failed:',error?.message||error);
+    }
+  }
+  return trigger;
+}
 async function handleChat(message){
-  if(!message.guild||message.guild.id!==config.guildId||message.channelId!==config.channelId) return false;
+  if(!message.guild||message.guild.id!==config.guildId) return false;
+  const mode=noamChannelMode(message.channelId,config);
+  if(!mode) return false;
   if(message.author.bot||message.webhookId||!message.content?.trim()) return false;
+  // General Chat: stay silent unless actually addressed (bot mention,
+  // reply to a Noam webhook message, or his name). Testing channel (old
+  // Talk to Noam): every human message gets a reply, no trigger needed.
+  // Opt-out / not-configured notices follow the same rule: in General only
+  // for members who triggered him, in testing for every message.
+  let trigger;
+  if(mode==='testing'){
+    trigger={triggered:true,reason:'testing-channel',
+      question:stripBotMention(message.content,message.client?.user?.id||null)};
+  } else {
+    trigger=await resolveTrigger(message);
+    if(!trigger.triggered) return false;
+  }
+  const question=trigger.question;
   if(await store.isOptedOut(message.author.id)){
     await message.reply({content:'You have opted out of Noam AI data processing. Use !noam-optin if you want to participate again.',allowedMentions:{parse:[]}});
     return true;
@@ -218,9 +268,6 @@ async function handleChat(message){
     await message.reply({content:'Noam AI is not configured yet. Please notify a server administrator.',allowedMentions:{parse:[]}});
     return true;
   }
-  const now=Date.now();
-  if(now-(cooldowns.get(message.author.id)||0)<config.cooldownMs||activeUsers.has(message.author.id)) return true;
-  activeUsers.add(message.author.id); cooldowns.set(message.author.id,now);
   const requestId=randomUUID();
   const startedAt=Date.now();
   let stage='typing';
@@ -236,23 +283,28 @@ async function handleChat(message){
     mark('conversation_history',at);
     stage='knowledge_retrieval';
     at=Date.now();
-    const knowledge=await store.searchKnowledge(message.guild.id,message.content,10,config.officialChannelIds);
+    const knowledge=await store.searchKnowledge(message.guild.id,question,10,config.officialChannelIds);
     mark('knowledge_retrieval',at);
     stage='member_directory_lookup';
     at=Date.now();
-    const directory=await store.searchDirectory(message.guild.id,message.content,12);
+    const directory=await store.searchDirectory(message.guild.id,question,12);
     mark('member_directory_lookup',at);
     stage='noam_style_examples';
     at=Date.now();
-    const examples=await store.recentNoamMessages(message.guild.id,config.noamUserIds,8);
+    const examples=await store.noamStyleExamples(message.guild.id,config.noamUserIds,question,20);
     mark('noam_style_examples',at);
+    stage='recent_context';
+    at=Date.now();
+    const recentContext=await store.recentContextMessages(
+      message.guild.id,question,config.channelId,message.id,12);
+    mark('recent_context',at);
     stage='ranking_context';
     at=Date.now();
     const rankingContext=await ranking.getRankingContext(message.guild);
     mark('ranking_context',at);
     stage='gemini_generation';
     at=Date.now();
-    const reply=await ai.generateReply({question:message.content.slice(0,2000),history,knowledge,directory,noamExamples:examples,rankingContext,
+    const reply=await ai.generateReply({question:question.slice(0,2000),history,knowledge,directory,noamExamples:examples,recentContext,rankingContext,
       memberName:message.member?.displayName||message.author.username});
     mark('gemini_generation',at);
     stage='discord_webhook_delivery';
@@ -262,10 +314,10 @@ async function handleChat(message){
     stage='conversation_history_save';
     at=Date.now();
     await store.saveHistory(message.channelId,message.author.id,[...history,
-      {role:'user',content:message.content.slice(0,2000)},{role:'assistant',content:reply}]);
+      {role:'user',content:question.slice(0,2000)},{role:'assistant',content:reply}]);
     mark('conversation_history_save',at);
     console.log('[NoamAI][CHAT_OK]',{requestId,stage:'complete',totalMs:Date.now()-startedAt,timings,
-      knowledgeHits:knowledge.length,directoryHits:directory.length,styleExamples:examples.length,replyLength:reply.length});
+      trigger:trigger.reason,knowledgeHits:knowledge.length,directoryHits:directory.length,styleExamples:examples.length,recentContext:recentContext.length,replyLength:reply.length});
   }catch(error){
     const diagnostic={
       requestId,stage,totalMs:Date.now()-startedAt,timings,
@@ -276,10 +328,12 @@ async function handleChat(message){
       stack:String(error?.stack||'').split('\\n').slice(0,6).join(' | '),
     };
     console.error('[NoamAI][CHAT_FAILURE]',diagnostic);
-    await message.reply({content:'I ran into a problem generating a response. Please try again in a little while. (Ref: '+requestId.slice(0,8)+')',allowedMentions:{parse:[]}}).catch(replyError=>{
+    // In-character error line, sent as Noam himself via webhook (exact
+    // wording, Alfadil 2026-12-29). No plain bot fallback if this fails.
+    await sendAsNoam(message.channel,'one sec im refreshing my tab').catch(replyError=>{
       console.error('[NoamAI][ERROR_NOTICE_FAILURE]',{requestId,message:String(replyError?.message||replyError).slice(0,250)});
     });
-  }finally{activeUsers.delete(message.author.id);}
+  }
   return true;
 }
 async function handleMessage(message){

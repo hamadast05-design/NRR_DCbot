@@ -13,14 +13,17 @@
 //   listed in NOAM_COLLECTION_CHANNEL_IDS (threads under them included).
 //   Empty allowlist = collects nothing, even if the switches are on.
 //   Alfadil can list the official/community channels he wants indexed.
-// - The public-channel check is kept as an extra gate on top of the
-//   allowlist: a configured channel that is not readable by @everyone is
-//   never collected.
+// - The community-readable check is kept as an extra gate on top of the
+//   allowlist: a configured channel readable by neither @everyone nor the
+//   Verified role (private/logs) is never collected. Most NR:R community
+//   channels are Verified-readable rather than @everyone-readable, so an
+//   @everyone-only gate would silently skip nearly everything.
 // - Historical collection (!noam-collect) still discovers public threads
 //   under allowlisted parents and records per-target state, but each
-//   target is backfilled through the core (bounded, idempotent upserts).
-//   Resumable mid-channel cursors are gone: re-running rescans within the
-//   caps and upserts, which is safe because nothing was collected yet.
+//   target is backfilled through the core with no per-channel cap and no
+//   lookback limit (full allowlisted history, Alfadil 2026-12-29).
+//   Upserts are idempotent, so re-running rescans and fills gaps; that is
+//   also how an interrupted collect is resumed.
 // - Noam's tables, opt-outs, notice gate and kill switch are unchanged.
 
 const { config } = require('./config');
@@ -41,16 +44,38 @@ const PARENT_TYPES = [ChannelType.GuildText, ChannelType.GuildAnnouncement, Chan
 const runningGuilds = new Set();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function isPublicParent(channel) {
-  if (!channel?.guild || channel.isDMBased?.() || !PARENT_TYPES.includes(channel.type)) return false;
-  return Boolean(channel.permissionsFor(channel.guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel));
+function roleCanView(channel, role) {
+  if (!role) return false;
+  try {
+    return Boolean(channel.permissionsFor?.(role)?.has(PermissionFlagsBits.ViewChannel));
+  } catch {
+    return false;
+  }
 }
 
-function canReadPublicChannel(channel) {
-  if (!channel?.guild || channel.isDMBased?.()) return false;
-  if (channel.type === ChannelType.PublicThread) return isPublicParent(channel.parent);
-  return [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) && isPublicParent(channel);
+// Community-readable = readable by @everyone OR by the Verified role.
+// Anything readable by neither (private, logs, staff-only) fails this gate
+// even if its ID was allowlisted by mistake.
+function isCollectableParent(channel, verifiedRoleId = config.verifiedRoleId) {
+  if (!channel?.guild || channel.isDMBased?.() || !PARENT_TYPES.includes(channel.type)) return false;
+  if (roleCanView(channel, channel.guild.roles.everyone)) return true;
+  const verifiedRole = verifiedRoleId
+    ? (channel.guild.roles.cache?.get?.(verifiedRoleId) || verifiedRoleId)
+    : null;
+  return roleCanView(channel, verifiedRole);
 }
+
+function canReadCollectableChannel(channel, verifiedRoleId = config.verifiedRoleId) {
+  if (!channel?.guild || channel.isDMBased?.()) return false;
+  if (channel.type === ChannelType.PublicThread) return isCollectableParent(channel.parent, verifiedRoleId);
+  return [ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type)
+    && isCollectableParent(channel, verifiedRoleId);
+}
+
+// Backwards-compatible aliases (older name said "public"; the gate now
+// also accepts Verified-readable community channels).
+const isPublicParent = isCollectableParent;
+const canReadPublicChannel = canReadCollectableChannel;
 
 function collectionReady(cfg) {
   return Boolean(
@@ -114,24 +139,27 @@ function createNoamCollector({ cfg = config, store } = {}) {
       channelIds,
       guildId: cfg.guildId,
       store: adaptedStore,
-      backfillMaxDays: cfg.lookbackDays || 365,
-      backfillMaxPerChannel: cfg.collectionMaxPerChannel || 5000,
+      // Uncapped: full allowlisted history. Pacing keeps an uncapped
+      // walk friendly to Discord rate limits.
+      backfillMaxDays: null,
+      backfillMaxPerChannel: null,
+      backfillPageDelayMs: 200,
     });
   }
 
   async function storeLiveMessage(message) {
     if (!collectionReady(cfg)) return { stored: false, reason: 'collection-not-ready' };
     if (!message?.guild || message.guild.id !== cfg.guildId) return { stored: false, reason: 'wrong-guild' };
-    if (!canReadPublicChannel(message.channel)) return { stored: false, reason: 'not-public-channel' };
+    if (!canReadCollectableChannel(message.channel, cfg.verifiedRoleId)) return { stored: false, reason: 'not-community-readable' };
     return boundCollector(cfg.collectionChannelIds).collectMessage(message);
   }
 
   async function handleMessageUpdate(oldMessage, newMessage) {
     if (!newMessage?.id) return { stored: false, reason: 'no-message' };
-    // If the channel is no longer public (or never was), drop any stored copy.
-    if (newMessage.channel && !canReadPublicChannel(newMessage.channel)) {
+    // If the channel is no longer community-readable, drop any stored copy.
+    if (newMessage.channel && !canReadCollectableChannel(newMessage.channel, cfg.verifiedRoleId)) {
       await adaptedStore.deleteMessage(newMessage.id);
-      return { stored: false, reason: 'not-public-channel' };
+      return { stored: false, reason: 'not-community-readable' };
     }
     return boundCollector(cfg.collectionChannelIds || []).handleMessageUpdate(oldMessage, newMessage);
   }
@@ -141,15 +169,15 @@ function createNoamCollector({ cfg = config, store } = {}) {
     return adaptedStore.deleteMessage(message.id);
   }
 
-  // Public-thread discovery under allowlisted parents (kept from the
+  // Public-thread discovery under allowlisted parents, full archive (kept from the
   // original collector; eligibility/storage still go through the core).
-  async function fetchPublicThreads(parent, cutoff) {
+  async function fetchPublicThreads(parent) {
     const threads = [];
     const failures = [];
     try {
       const active = await parent.threads.fetchActive();
       for (const thread of active.threads.values()) {
-        if (thread.type === ChannelType.PublicThread && thread.createdTimestamp >= cutoff) threads.push(thread);
+        if (thread.type === ChannelType.PublicThread) threads.push(thread);
       }
     } catch (error) {
       failures.push({ parentId: parent.id, stage: 'active_threads', error: String(error?.message || error).slice(0, 300) });
@@ -165,10 +193,10 @@ function createNoamCollector({ cfg = config, store } = {}) {
         const values = [...archived.threads.values()];
         if (!values.length) break;
         for (const thread of values) {
-          if (thread.type === ChannelType.PublicThread && thread.createdTimestamp >= cutoff) threads.push(thread);
+          if (thread.type === ChannelType.PublicThread) threads.push(thread);
         }
         const oldest = values.reduce((a, b) => (a.createdTimestamp < b.createdTimestamp ? a : b));
-        if (oldest.createdTimestamp < cutoff || !archived.hasMore) break;
+        if (!archived.hasMore) break;
         const nextBefore = oldest.id;
         if (seenCursors.has(nextBefore)) {
           failures.push({ parentId: parent.id, stage: 'archived_threads', error: 'Discord archive pagination cursor did not move; stopped to prevent a repeated-page loop.' });
@@ -198,7 +226,6 @@ function createNoamCollector({ cfg = config, store } = {}) {
     }
     if (runningGuilds.has(guild.id)) return { started: false, reason: 'already_running' };
     runningGuilds.add(guild.id);
-    const cutoff = Date.now() - (cfg.lookbackDays || 365) * 86400000;
     const report = { started: true, discovered: 0, completed: 0, failed: 0, skipped: 0, newlyStored: 0, discoveryFailures: [] };
     try {
       await resolvedStore.clearCollectionErrors();
@@ -210,17 +237,18 @@ function createNoamCollector({ cfg = config, store } = {}) {
           report.skipped += 1;
           continue;
         }
-        if ([ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) && isPublicParent(channel)) {
+        if ([ChannelType.GuildText, ChannelType.GuildAnnouncement].includes(channel.type) && isCollectableParent(channel, cfg.verifiedRoleId)) {
           targets.push(channel);
-        } else if (channel.type === ChannelType.PublicThread && canReadPublicChannel(channel)) {
+        } else if (channel.type === ChannelType.PublicThread && canReadCollectableChannel(channel, cfg.verifiedRoleId)) {
           targets.push(channel);
-        } else if (!isPublicParent(channel)) {
-          // Configured but not public: never collect it.
+        } else if (!isCollectableParent(channel, cfg.verifiedRoleId)) {
+          // Configured but readable by neither @everyone nor Verified
+          // (private/logs): never collect it.
           report.skipped += 1;
           continue;
         }
         if (PARENT_TYPES.includes(channel.type) && channel.threads) {
-          const discovery = await fetchPublicThreads(channel, cutoff);
+          const discovery = await fetchPublicThreads(channel);
           targets.push(...discovery.threads);
           report.discoveryFailures.push(...discovery.failures);
           for (const failure of discovery.failures) {
@@ -231,13 +259,13 @@ function createNoamCollector({ cfg = config, store } = {}) {
       const uniqueTargets = [...new Map(targets.map((channel) => [channel.id, channel])).values()];
       report.discovered = uniqueTargets.length;
       for (const channel of uniqueTargets) {
-        await resolvedStore.registerCollectionTarget(channel.id, channel.isThread?.() ? 'public_thread' : 'public_channel');
+        await resolvedStore.registerCollectionTarget(channel.id, channel.isThread?.() ? 'public_thread' : 'community_channel');
       }
       for (const channel of uniqueTargets) {
         try {
           // One core backfill per target so per-target state stays meaningful.
           const result = await boundCollector([channel.id], { historical: true })
-            .backfill(guild, { days: cfg.lookbackDays || 365 });
+            .backfill(guild);
           if (result.reason) {
             report.skipped += 1;
             await resolvedStore.updateCollectionState(channel.id, null, false, 0, result.reason);
@@ -262,7 +290,7 @@ function createNoamCollector({ cfg = config, store } = {}) {
     }
   }
 
-  return { collectGuild, storeLiveMessage, handleMessageUpdate, handleMessageDelete, canReadPublicChannel };
+  return { collectGuild, storeLiveMessage, handleMessageUpdate, handleMessageDelete, canReadCollectableChannel, canReadPublicChannel };
 }
 
 const defaultCollector = createNoamCollector();
@@ -270,6 +298,8 @@ const defaultCollector = createNoamCollector();
 module.exports = {
   createNoamCollector,
   collectionReady,
+  canReadCollectableChannel,
+  isCollectableParent,
   canReadPublicChannel,
   isPublicParent,
   collectGuild: defaultCollector.collectGuild,
