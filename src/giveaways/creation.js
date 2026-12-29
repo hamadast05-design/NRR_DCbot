@@ -75,7 +75,7 @@ function createPanel(d) {
     line('Giveaway announcement message', d.announcementTemplate ? 'Custom message set' : 'Default message', 'text:announcement', 'message');
     line('Winner DM message', d.winnerDmTemplate ? 'Custom message set' : 'Default message', 'text:winnerdm', 'message');
   } else {
-    line('Prize image', d.imageUrl ? 'Image uploaded' : 'No image uploaded', 'image', 'image');
+    line('Prize image', d.imageUrl ? 'Image uploaded' : 'No image uploaded', 'image', 'palette');
     line('Accent color', d.color, 'text:color', 'palette');
   }
   panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
@@ -153,7 +153,7 @@ async function publish(i) {
     const publicPanel = new ContainerBuilder().setAccentColor(/^#[0-9a-fA-F]{6}$/.test(d.color || '') ? parseInt(d.color.slice(1), 16) : 0x3c3c3d)
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 🎉 GIVEAWAY'))
       .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent((d.announcementTemplate || '**Prize**\\n# {prize}\\n\\n**Host:** {host}\\n**Winners:** {winners}\\n**Ends:** {ends}\\n\\nClick below to enter!')
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent((d.announcementTemplate || '**Prize**\n# {prize}\n\n**Host:** {host}\n**Winners:** {winners}\n**Ends:** {ends}\n\nClick below to enter!')
         .replaceAll('{prize}', giveaway.prize).replaceAll('{host}', '<@' + giveaway.host_id + '>')
         .replaceAll('{winners}', String(giveaway.winner_count))
         .replaceAll('{ends}', '<t:' + Math.floor(new Date(giveaway.ends_at).getTime() / 1000) + ':R>')))

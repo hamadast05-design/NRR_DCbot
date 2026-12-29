@@ -651,7 +651,7 @@ async function showSettingMenu(interaction, id, selectedGroup = 'basics') {
     {
       key: 'appearance', title: 'APPEARANCE',
       keys: ['imageUrl','color'],
-      labels: ['Image URL','Color'],
+      labels: ['Prize image upload','Color'],
       icons: ['palette','palette'],
     },
   ];
