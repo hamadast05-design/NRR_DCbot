@@ -3,7 +3,7 @@ const {
   SeparatorBuilder, SeparatorSpacingSize, ActionRowBuilder, ButtonBuilder,
   ButtonStyle, ChannelSelectMenuBuilder, ChannelType, RoleSelectMenuBuilder, SectionBuilder,
   MediaGalleryBuilder, MediaGalleryItemBuilder,
-  ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder,
+  ModalBuilder, TextInputBuilder, TextInputStyle, FileUploadBuilder, LabelBuilder, AttachmentBuilder,
 } = require('discord.js');
 const db = require('./database');
 const engine = require('./engine');
@@ -19,7 +19,7 @@ function getDraft(i) {
   if (!drafts.has(key)) drafts.set(key, {
     prize: '', duration: '24h', winnerCount: 1, entryMode: 'weighted',
     channelId: null, requiredRoles: [], requiredBoosts: 0,
-    dailyMessages: 0, extraEntries: 1, winnerRoleIds: [], imageUrl: null,
+    dailyMessages: 0, extraEntries: 1, winnerRoleIds: [], imageBuffer: null, imageFilename: null,
     color: '#3c3c3d', announcementTemplate: null, winnerDmTemplate: null,
     page: 'basics',
   });
@@ -75,7 +75,7 @@ function createPanel(d) {
     line('Giveaway announcement message', d.announcementTemplate ? 'Custom message set' : 'Default message', 'text:announcement', 'message');
     line('Winner DM message', d.winnerDmTemplate ? 'Custom message set' : 'Default message', 'text:winnerdm', 'message');
   } else {
-    line('Prize image', d.imageUrl ? 'Image uploaded' : 'No image uploaded', 'image', 'palette');
+    line('Prize image', d.imageBuffer ? 'Image uploaded' : 'No image uploaded', 'image', 'palette');
     line('Accent color', d.color, 'text:color', 'palette');
   }
   panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
@@ -121,9 +121,11 @@ async function openTextModal(i, field) {
 }
 async function openImageModal(i) {
   const modal = new ModalBuilder().setCustomId(PREFIX + 'submit:image').setTitle('Upload giveaway image');
-  modal.addComponents(new ActionRowBuilder().addComponents(
-    new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true)
-  ));
+  modal.addLabelComponents(new LabelBuilder()
+    .setLabel('Prize image')
+    .setDescription('Upload an image to display in the giveaway announcement.')
+    .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true))
+  );
   return i.showModal(modal);
 }
 async function publish(i) {
@@ -146,7 +148,7 @@ async function publish(i) {
       settings: {
         requiredRoles: d.requiredRoles, requiredBoosts: d.requiredBoosts,
         dailyMessages: d.dailyMessages, extraEntries: d.extraEntries,
-        winnerRoleIds: d.winnerRoleIds, imageUrl: d.imageUrl, color: d.color,
+        winnerRoleIds: d.winnerRoleIds, imageUrl: null, color: d.color,
         announcementTemplate: d.announcementTemplate, winnerDmTemplate: d.winnerDmTemplate,
       },
     });
@@ -163,9 +165,23 @@ async function publish(i) {
       .addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large))
       .addTextDisplayComponents(new TextDisplayBuilder().setContent('-# NR:R Giveaways'));
     const components = [publicPanel];
-    if (d.imageUrl) components.splice(0, 0, new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(d.imageUrl).setDescription('Giveaway prize image')));
-    message = await channel.send({ components, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+    const files = [];
+    if (d.imageBuffer && d.imageFilename) {
+      components.unshift(new MediaGalleryBuilder().addItems(
+        new MediaGalleryItemBuilder().setURL('attachment://' + d.imageFilename).setDescription('Giveaway prize image')
+      ));
+      files.push(new AttachmentBuilder(d.imageBuffer, { name: d.imageFilename }));
+    }
+    message = await channel.send({ components, files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
     await db.setGiveawayMessage(giveaway.id, message.id);
+    if (d.imageBuffer) {
+      const hosted = message.attachments.find(file => file.name === d.imageFilename);
+      if (!hosted?.url) throw new Error('Discord did not return the uploaded image attachment.');
+      const saved = await db.updateGiveaway(giveaway.id, i.guildId, {
+        settings: { ...(giveaway.settings || {}), imageUrl: hosted.url },
+      });
+      if (!saved) throw new Error('The uploaded image URL could not be saved.');
+    }
     await db.recordAudit(giveaway.id, i.guildId, i.user.id, 'created', { prize: d.prize, channelId: channel.id });
     drafts.delete(keyFor(i));
     const panel = new ContainerBuilder().setAccentColor(0x3c3c3d)
@@ -210,11 +226,24 @@ async function handleInteraction(i) {
     const field = i.customId.slice((PREFIX + 'submit:').length);
     const d = getDraft(i);
     if (field === 'image') {
-      const files = i.fields.getUploadedFiles('image');
-      const attachment = files?.first();
-      if (!attachment || !attachment.contentType?.startsWith('image/')) return i.reply({ content: '❌ Please upload a valid image file.', ephemeral: true });
-      d.imageUrl = attachment.url;
-      d.page = 'appearance';
+      const attachment = i.fields.getUploadedFiles('image')?.first();
+      if (!attachment?.url) return i.reply({ content: '❌ Please upload an image file.', ephemeral: true });
+      await i.deferUpdate();
+      try {
+        const response = await fetch(attachment.url);
+        if (!response.ok) throw new Error('Discord upload could not be downloaded (' + response.status + ').');
+        const contentType = response.headers.get('content-type') || attachment.contentType || '';
+        if (!contentType.startsWith('image/')) throw new Error('The uploaded file is not an image.');
+        const buffer = Buffer.from(await response.arrayBuffer());
+        if (!buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('The image must be smaller than 20 MB.');
+        d.imageBuffer = buffer;
+        d.imageFilename = String(attachment.name || 'giveaway-image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+        d.page = 'appearance';
+        return i.editReply({ components: [createPanel(d)], flags: MessageFlags.IsComponentsV2 });
+      } catch (error) {
+        console.error('[Giveaways] Creation image upload failed:', error);
+        return i.editReply({ content: '❌ Image upload failed: ' + (error.message || 'Unknown error'), components: [] });
+      }
     } else {
       const value = i.fields.getTextInputValue('value').trim();
       if (field === 'prize') { if (!value) return i.reply({ content: '❌ Prize is required.', ephemeral: true }); d.prize = value; d.page = 'basics'; }
