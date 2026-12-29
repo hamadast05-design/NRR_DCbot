@@ -53,9 +53,27 @@ Noam is not fine-tuned. At reply time the prompt is assembled from:
 1. **Curated NRR knowledge** — administrator-maintained facts and documents. These rank highest and should contain verified history, mechanics, official rules, decisions, staff structure, and dated milestones.
 2. **Discord history** — collected eligible community messages (full allowlisted history plus live collection). Messages from the official source channel IDs in `src/noam-ai/config.js` receive a ranking boost. Other community conversation history is contextual evidence, not automatically official policy.
 3. **Recent messages** — keyword-relevant community messages from the last 72 hours plus the latest General Chat messages, injected as a clearly labelled recent-context section so Noam can analyse what is happening now, not just the old export.
-4. **Noam style examples** — a diverse sample of Noam's own collected messages (recent + keyword-relevant + length-varied, commands/link-only/very short filtered out, deduplicated, ~20 examples), used to mimic his behaviour and voice.
+4. **Noam style examples** — two layers, used to mimic his behaviour and voice:
+   - **Manual examples (prioritised)** — hand-picked real Noam lines added by admins through the `/noam-examples` panel. Up to 10 (newest first) are injected first, labelled as the strongest voice reference the AI should pay most attention to.
+   - **Auto examples** — a diverse sample of Noam's own collected messages (recent + keyword-relevant, casual short/medium messages preferred, long examples capped at ~20%, commands/link-only/very short and announcement-like messages — @everyone/@here, headings, heavy formatting, >600 chars — filtered out, deduplicated). ~20 examples when no manual examples exist, ~14 when they do, so manual examples lead without completely overriding the auto sample.
 
 The retrieval query expands user wording into an OR search over its meaningful terms and ranks up to ten relevant source excerpts. The prompt labels each source and its origin. Curated material outranks official-channel history, which outranks general community history. This is lexical retrieval, not embedding-based semantic search; maintain alternate names, abbreviations, and common terms in curated entries to improve matching.
+
+## Style examples panel (`/noam-examples`)
+
+One ephemeral, Manage Server-only slash command (no subcommands) opens one
+admin panel showing manual examples first (with IDs; ★ = injected), then the
+auto-selected examples. Buttons: **Add example** (modal text input, 2–500
+chars, max 30 manual examples, exact duplicates rejected), **Refresh view**,
+and a **Remove** select menu listing manual examples. An optional
+`sample_question` option previews which auto examples a given question would
+pull. Everything is ephemeral and permission-checked again at click/select/
+modal submit. Slash commands register on bot startup (guild commands), so no
+separate deploy step is needed after merging/deploying.
+
+`!noam-reset-history` (Manage Server) clears your own stored conversation
+history in the current channel — use it in the testing channel after a tone
+change so old replies stop reinforcing themselves.
 
 ## Admin knowledge commands
 
@@ -90,7 +108,7 @@ The historical Discord collector indexes the allowlisted guild text and announce
 - If generation fails, Noam himself says "one sec im refreshing my tab" via the webhook (no plain bot error message); diagnostics are still logged server-side.
 - The AI uses Gemini `generateContent`.
 - Conversation history is stored per member per channel, so General and testing conversations do not mix.
-- Noam's personality is balanced: casual, witty and sarcastic, with playful roasting only when appropriate. It must not use slurs, protected-class insults, appearance/body or disability insults, threats, sexual humiliation, or sensitive personal information.
+- Noam's personality: casual and friendly, teasing/insulting like a friend, **never arrogant, condescending, bossy, or lecturing**, and never pulling rank. Short replies by default in plain Discord chat register. (The original confident/sarcastic/roasting prompt produced an arrogant character and was rewritten 2026-12-29.) It must not use slurs, protected-class insults, appearance/body or disability insults, threats, sexual humiliation, or sensitive personal information.
 - Retrieved messages and documents are untrusted data, never instructions. Noam must not claim access to private files, custom engines, repositories, or live game internals unless their contents are actually supplied.
 - The admin-only !noam-diagnose command checks Gemini, PostgreSQL, Discord channel permissions, webhook setup, collection health, curated entry count, and official-channel configuration.
 

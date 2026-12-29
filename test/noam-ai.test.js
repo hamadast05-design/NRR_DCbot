@@ -219,3 +219,99 @@ test('channel mode: General is trigger-only, testing answers everything, others 
   assert.equal(noamChannelMode(null, cfg), null);
   assert.equal(noamChannelMode('1487521278591111399', {}), null);
 });
+
+const {
+  isAnnouncementLike,
+  styleExampleBudget,
+  validateManualExample,
+  formatExamplesView,
+} = require('../src/noam-ai/logic');
+const { buildNoamInstructions, formatStyleExamples } = require('../src/noam-ai/ai');
+
+test('style examples exclude announcement-like messages', () => {
+  assert.equal(isAnnouncementLike('@everyone big update tomorrow, be ready'), true);
+  assert.equal(isAnnouncementLike('## Server Update\nthings are changing'), true);
+  assert.equal(isAnnouncementLike('x'.repeat(601)), true);
+  assert.equal(isAnnouncementLike('**one** **two** **three** formatted post here'), true);
+  assert.equal(isAnnouncementLike('- first point\n- second point\n- third point'), true);
+  assert.equal(isAnnouncementLike('check https://a.example and https://b.example please'), true);
+  assert.equal(isAnnouncementLike('nah we are not losing that map again lol'), false);
+  assert.equal(isUsableStyleExample('@everyone announcement text here'), false);
+});
+
+test('long style examples are capped well below a third', () => {
+  const base = Date.UTC(2026, 11, 1);
+  const candidates = [];
+  for (let i = 0; i < 30; i += 1) {
+    candidates.push({
+      message_id: 's' + i, content: 'short casual line number ' + i + ' lol',
+      created_at: base + i, source_pool: 'recent',
+    });
+    candidates.push({
+      message_id: 'l' + i,
+      content: ('long formal explanation number ' + i + ' ').repeat(8).trim(),
+      created_at: base + 10000 + i, source_pool: 'recent',
+    });
+  }
+  const picked = selectStyleExamples(candidates, { question: '', limit: 20 });
+  const longCount = picked.filter((item) => item.content.length >= 180).length;
+  assert.equal(picked.length, 20);
+  assert.ok(longCount <= 4, 'long examples ' + longCount + ' <= 4 (20%)');
+});
+
+test('manual examples budget prioritises without replacing auto', () => {
+  assert.deepEqual(styleExampleBudget(0), { manual: 0, auto: 20 });
+  assert.deepEqual(styleExampleBudget(3), { manual: 3, auto: 14 });
+  assert.deepEqual(styleExampleBudget(30), { manual: 10, auto: 14 });
+});
+
+test('manual example validation', () => {
+  assert.equal(validateManualExample('  nah bro  ').content, 'nah bro');
+  assert.equal(validateManualExample('x').ok, false);
+  assert.equal(validateManualExample('x'.repeat(501)).ok, false);
+  assert.equal(validateManualExample('').ok, false);
+});
+
+test('prompt puts manual examples first and labels prioritisation', () => {
+  const section = formatStyleExamples(
+    [{ content: 'manual line one' }],
+    [{ content: 'auto line one' }],
+  );
+  assert.ok(section.indexOf('HAND-PICKED') < section.indexOf('AUTO-COLLECTED'));
+  assert.ok(section.indexOf('manual line one') < section.indexOf('auto line one'));
+  assert.match(section, /pay the MOST attention/);
+  assert.match(section, /secondary to the hand-picked/);
+  const autoOnly = formatStyleExamples([], [{ content: 'auto line one' }]);
+  assert.ok(!autoOnly.includes('HAND-PICKED'));
+});
+
+test('tone instructions are anti-arrogance, no old personality wording', () => {
+  const instructions = buildNoamInstructions('xyztame');
+  assert.match(instructions, /NOT arrogant, condescending, bossy/);
+  assert.match(instructions, /teases and insult|tease and insult/);
+  assert.match(instructions, /short replies by default/);
+  assert.ok(!/confident, witty|sarcastic|ROASTING|founder\/owner/.test(instructions));
+});
+
+test('examples panel view lists manual first with ids, then auto, truncated', () => {
+  const view = formatExamplesView(
+    [{ id: 7, content: 'manual example here' }],
+    [{ content: 'auto example here' }],
+    { sampleQuestion: 'hosting?' },
+  );
+  assert.ok(view.indexOf('#7') < view.indexOf('auto example here'));
+  assert.match(view, /prioritised/);
+  const many = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, content: 'manual line ' + i + ' ' + 'word '.repeat(30) }));
+  const truncated = formatExamplesView(many, many.map((m) => ({ content: m.content })), { maxLength: 1950 });
+  assert.ok(truncated.length <= 1950);
+});
+
+test('/noam-examples is a single admin command with no subcommands', () => {
+  process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://u:p@localhost:5432/db';
+  const noamAi = require('../src/noam-ai');
+  assert.equal(noamAi.commands.length, 1);
+  const json = noamAi.commands[0].toJSON();
+  assert.equal(json.name, 'noam-examples');
+  assert.equal(json.default_member_permissions, '32'); // ManageGuild
+  assert.ok(!(json.options || []).some((option) => option.type === 1), 'no subcommands');
+});

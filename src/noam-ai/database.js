@@ -1,6 +1,6 @@
 const db = require('../db');
 const { config } = require('./config');
-const { selectStyleExamples, mergeRecentContext } = require('./logic');
+const { selectStyleExamples, mergeRecentContext, MANUAL_EXAMPLE_LIMIT } = require('./logic');
 
 async function migrate() {
   await db.query(`
@@ -68,6 +68,16 @@ async function migrate() {
     CREATE INDEX IF NOT EXISTS idx_noam_directory_name ON noam_ai_member_directory USING GIN(search_vector);
     CREATE INDEX IF NOT EXISTS idx_noam_knowledge_search ON noam_knowledge_messages USING GIN(search_vector);
     CREATE INDEX IF NOT EXISTS idx_noam_curated_search ON noam_ai_curated_knowledge USING GIN(search_vector);
+    CREATE TABLE IF NOT EXISTS noam_manual_style_examples (
+      id BIGSERIAL PRIMARY KEY,
+      guild_id TEXT NOT NULL,
+      content TEXT NOT NULL,
+      added_by TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(guild_id, content)
+    );
+    CREATE INDEX IF NOT EXISTS idx_noam_manual_examples_guild_date
+      ON noam_manual_style_examples(guild_id, created_at DESC, id DESC);
     CREATE TABLE IF NOT EXISTS noam_ai_optouts (user_id TEXT PRIMARY KEY, opted_out_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
     CREATE TABLE IF NOT EXISTS noam_ai_conversations (
       channel_id TEXT NOT NULL, user_id TEXT NOT NULL, history JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -315,6 +325,41 @@ async function recentContextMessages(guildId,question='',channelId=null,excludeM
   ]);
   return mergeRecentContext(relevant.rows,latest.rows,{limit,excludeMessageId});
 }
+// Manual style examples: hand-picked by admins via /noam-examples and
+// prioritised in the prompt over the auto-collected sample (see ai.js).
+async function listManualStyleExamples(guildId,limit=MANUAL_EXAMPLE_LIMIT) {
+  const r=await db.query(`
+    SELECT id,content,added_by,created_at FROM noam_manual_style_examples
+    WHERE guild_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2
+  `,[guildId,limit]);
+  return r.rows;
+}
+async function addManualStyleExample(guildId,content,addedBy) {
+  const existing=await db.query(
+    'SELECT id FROM noam_manual_style_examples WHERE guild_id=$1 AND content=$2',[guildId,content]);
+  if(existing.rows[0]) return {status:'duplicate',row:existing.rows[0]};
+  const count=await db.query(
+    'SELECT COUNT(*)::int AS total FROM noam_manual_style_examples WHERE guild_id=$1',[guildId]);
+  if((count.rows[0]?.total||0)>=MANUAL_EXAMPLE_LIMIT) return {status:'full',row:null};
+  const r=await db.query(`
+    INSERT INTO noam_manual_style_examples(guild_id,content,added_by)
+    VALUES($1,$2,$3) ON CONFLICT(guild_id,content) DO NOTHING
+    RETURNING id,content,added_by,created_at
+  `,[guildId,content,addedBy]);
+  if(!r.rows[0]) return {status:'duplicate',row:null};
+  return {status:'added',row:r.rows[0]};
+}
+async function removeManualStyleExample(guildId,id) {
+  const r=await db.query(
+    'DELETE FROM noam_manual_style_examples WHERE guild_id=$1 AND id=$2 RETURNING id,content',
+    [guildId,id]);
+  return r.rows[0]||null;
+}
+async function deleteHistory(channelId,userId) {
+  const r=await db.query(
+    'DELETE FROM noam_ai_conversations WHERE channel_id=$1 AND user_id=$2',[channelId,userId]);
+  return Boolean(r.rowCount);
+}
 async function getHistory(channelId,userId) {
   const r=await db.query('SELECT history FROM noam_ai_conversations WHERE channel_id=$1 AND user_id=$2',[channelId,userId]);
   return Array.isArray(r.rows[0]?.history)?r.rows[0].history:[];
@@ -352,7 +397,10 @@ async function collectionStats() {
   `);
   const e=await db.query(`SELECT channel_id,target_type,last_error,updated_at FROM noam_ai_collection_state WHERE status='failed' ORDER BY updated_at DESC LIMIT 8`);
   const k=await db.query('SELECT COUNT(*)::int AS curated_count FROM noam_ai_curated_knowledge WHERE guild_id=$1',[config.guildId]);
-  return {...(r.rows[0]||{}),...(s.rows[0]||{}),failures:e.rows,curated_count:k.rows[0]?.curated_count||0};
+  const m=await db.query('SELECT COUNT(*)::int AS manual_examples_count FROM noam_manual_style_examples WHERE guild_id=$1',[config.guildId])
+    .catch(()=>({rows:[{manual_examples_count:0}]}));
+  return {...(r.rows[0]||{}),...(s.rows[0]||{}),failures:e.rows,curated_count:k.rows[0]?.curated_count||0,
+    manual_examples_count:m.rows[0]?.manual_examples_count||0};
 }
 async function databaseDiagnostics() {
   const result = await db.query(`
@@ -362,7 +410,8 @@ async function databaseDiagnostics() {
       to_regclass('noam_ai_curated_knowledge')::text AS curated_table,
       to_regclass('noam_ai_member_directory')::text AS directory_table,
       to_regclass('noam_ai_conversations')::text AS conversations_table,
-      to_regclass('noam_ai_optouts')::text AS optouts_table
+      to_regclass('noam_ai_optouts')::text AS optouts_table,
+      to_regclass('noam_manual_style_examples')::text AS manual_examples_table
   `);
   const schema = result.rows[0] || {};
   const checks = [
@@ -371,6 +420,7 @@ async function databaseDiagnostics() {
     ['member_directory', schema.directory_table],
     ['conversations', schema.conversations_table],
     ['optouts', schema.optouts_table],
+    ['manual_style_examples', schema.manual_examples_table],
   ];
   const missing = checks.filter(([, table]) => !table).map(([name]) => name);
   let searchVectors = {};
@@ -426,4 +476,5 @@ module.exports={migrate,storeMessages,isOptedOut,optOut,optIn,deleteMessage,sear
   listCuratedKnowledge,deleteCuratedKnowledge,recentNoamMessages,getHistory,saveHistory,getWebhookCredentials,
   saveWebhookCredentials,collectionStats,getCollectionState,registerCollectionTarget,updateCollectionState,
   databaseCheck,databaseDiagnostics,clearCollectionErrors,recordCollectionError,upsertDirectoryMember,listDirectoryMembers,
-  deleteDirectoryMember,searchDirectory,noamStyleExamples,recentContextMessages};
+  deleteDirectoryMember,searchDirectory,noamStyleExamples,recentContextMessages,
+  listManualStyleExamples,addManualStyleExample,removeManualStyleExample,deleteHistory};

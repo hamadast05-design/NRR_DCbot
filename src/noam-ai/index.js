@@ -1,17 +1,182 @@
-const { PermissionFlagsBits, WebhookClient } = require('discord.js');
+const {
+  PermissionFlagsBits, WebhookClient, SlashCommandBuilder, ActionRowBuilder,
+  ButtonBuilder, ButtonStyle, ContainerBuilder, TextDisplayBuilder,
+  SeparatorBuilder, SeparatorSpacingSize, MessageFlags, ModalBuilder,
+  TextInputBuilder, TextInputStyle, StringSelectMenuBuilder,
+} = require('discord.js');
 const { randomUUID } = require('crypto');
 const { config } = require('./config');
 const store = require('./database');
 const collector = require('./collector');
 const ai = require('./ai');
 const ranking = require('./ranking');
-const { detectNoamTrigger, noamChannelMode, stripBotMention } = require('./logic');
+const { detectNoamTrigger, noamChannelMode, stripBotMention, styleExampleBudget,
+  validateManualExample, formatExamplesView, MANUAL_EXAMPLE_LIMIT } = require('./logic');
 // No cooldown and no quota guard (Alfadil, 2026-12-29): every trigger in
 // General Chat gets a reply. There is also no in-flight per-user dedupe.
 const webhookCache=new Map();
 // Webhook IDs are per channel (General and testing each have their own
 // Noam webhook), so track them per channel ID, never as one global.
 const noamWebhookIds=new Map();
+
+
+// ---- /noam-examples: ONE ephemeral admin panel (Alfadil, 2026-12-29) ----
+// No subcommands. The panel shows manual (hand-picked, prioritised)
+// examples first, then the auto sample, with Add (modal), Remove (select
+// menu of manual examples), and Refresh buttons. Everything ephemeral and
+// ManageGuild-gated at command, click, select, and modal submit.
+const EXAMPLES_PREFIX = 'noam-examples:';
+const EXAMPLES_ACCENT = 0xea281b; // matches existing NR:R panels
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName('noam-examples')
+    .setDescription('View and manage Noam AI style examples (admin panel).')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addStringOption(o => o.setName('sample_question')
+      .setDescription('Optional: preview the auto examples for this question.')
+      .setRequired(false).setMaxLength(300)),
+];
+
+function isExamplesAdmin(interaction) {
+  return Boolean(interaction.guildId === config.guildId
+    && interaction.memberPermissions?.has?.(PermissionFlagsBits.ManageGuild));
+}
+
+async function buildExamplesPanel(sampleQuestion = '') {
+  const manual = await store.listManualStyleExamples(config.guildId, MANUAL_EXAMPLE_LIMIT);
+  const budget = styleExampleBudget(manual.length);
+  const auto = await store.noamStyleExamples(
+    config.guildId, config.noamUserIds, sampleQuestion || '', budget.auto);
+  const container = new ContainerBuilder().setAccentColor(EXAMPLES_ACCENT);
+  container.addTextDisplayComponents(new TextDisplayBuilder()
+    .setContent(formatExamplesView(manual, auto, { sampleQuestion, maxLength: 3400 })));
+  container.addSeparatorComponents(new SeparatorBuilder()
+    .setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  const buttons = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(EXAMPLES_PREFIX + 'add')
+      .setLabel('➕ Add example').setStyle(ButtonStyle.Secondary)
+      .setDisabled(manual.length >= MANUAL_EXAMPLE_LIMIT),
+    new ButtonBuilder().setCustomId(EXAMPLES_PREFIX + 'refresh')
+      .setLabel('🔄 Refresh view').setStyle(ButtonStyle.Secondary),
+  );
+  container.addActionRowComponents(buttons);
+  if (manual.length) {
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId(EXAMPLES_PREFIX + 'remove')
+      .setPlaceholder('Remove a manual example…')
+      .addOptions(manual.slice(0, 25).map(item => ({
+        label: ('#' + item.id + ' ' + String(item.content || '')).slice(0, 100),
+        value: String(item.id),
+      })));
+    container.addActionRowComponents(new ActionRowBuilder().addComponents(menu));
+  }
+  return container;
+}
+
+function examplesPanelPayload(container) {
+  return {
+    components: [container],
+    flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    allowedMentions: { parse: [] },
+  };
+}
+
+function addExampleModal() {
+  const modal = new ModalBuilder()
+    .setCustomId(EXAMPLES_PREFIX + 'add-submit')
+    .setTitle('Add a Noam style example');
+  modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder()
+    .setCustomId('example')
+    .setLabel('A real Noam line (style reference)')
+    .setStyle(TextInputStyle.Paragraph)
+    .setRequired(true).setMinLength(2).setMaxLength(500)
+    .setPlaceholder('Paste how Noam actually talks — casual chat lines work best.')));
+  return modal;
+}
+
+async function handleExamplesInteraction(interaction) {
+  const isCommand = interaction.isChatInputCommand?.()
+    && interaction.commandName === 'noam-examples';
+  const customId = interaction.customId || '';
+  const isComponent = customId.startsWith(EXAMPLES_PREFIX);
+  if (!isCommand && !isComponent) return false;
+  if (!isExamplesAdmin(interaction)) {
+    await interaction.reply({
+      content: 'You need Manage Server permission to use the Noam examples panel.',
+      ephemeral: true, allowedMentions: { parse: [] },
+    }).catch(() => {});
+    return true;
+  }
+  try {
+    if (isCommand) {
+      await interaction.deferReply({ ephemeral: true });
+      const sampleQuestion = interaction.options.getString('sample_question') || '';
+      const panel = await buildExamplesPanel(sampleQuestion);
+      await interaction.editReply(examplesPanelPayload(panel));
+      return true;
+    }
+    if (interaction.isButton?.() && customId === EXAMPLES_PREFIX + 'add') {
+      await interaction.showModal(addExampleModal());
+      return true;
+    }
+    if (interaction.isButton?.() && customId === EXAMPLES_PREFIX + 'refresh') {
+      await interaction.deferUpdate();
+      const panel = await buildExamplesPanel('');
+      await interaction.editReply(examplesPanelPayload(panel));
+      return true;
+    }
+    if (interaction.isStringSelectMenu?.() && customId === EXAMPLES_PREFIX + 'remove') {
+      const id = Number.parseInt(interaction.values?.[0], 10);
+      await interaction.deferUpdate();
+      if (Number.isSafeInteger(id) && id >= 1) {
+        await store.removeManualStyleExample(config.guildId, id);
+      }
+      const panel = await buildExamplesPanel('');
+      await interaction.editReply(examplesPanelPayload(panel));
+      return true;
+    }
+    if (interaction.isModalSubmit?.() && customId === EXAMPLES_PREFIX + 'add-submit') {
+      const validation = validateManualExample(interaction.fields.getTextInputValue('example'));
+      if (!validation.ok) {
+        await interaction.reply({ content: '❌ ' + validation.error, ephemeral: true, allowedMentions: { parse: [] } });
+        return true;
+      }
+      const result = await store.addManualStyleExample(
+        config.guildId, validation.content, interaction.user.id);
+      if (result.status === 'duplicate') {
+        await interaction.reply({ content: 'That example is already saved.', ephemeral: true, allowedMentions: { parse: [] } });
+        return true;
+      }
+      if (result.status === 'full') {
+        await interaction.reply({
+          content: 'Manual examples are full (' + MANUAL_EXAMPLE_LIMIT + '). Remove one from the panel first.',
+          ephemeral: true, allowedMentions: { parse: [] },
+        });
+        return true;
+      }
+      // Refresh the panel in place when the modal came from it.
+      if (interaction.isFromMessage?.()) {
+        await interaction.deferUpdate();
+        const panel = await buildExamplesPanel('');
+        await interaction.editReply(examplesPanelPayload(panel));
+      } else {
+        await interaction.reply({
+          content: '✅ Manual example #' + result.row.id + ' saved. It will be prioritised in Noam’s prompt.',
+          ephemeral: true, allowedMentions: { parse: [] },
+        });
+      }
+      return true;
+    }
+  } catch (error) {
+    console.error('[NoamAI] Examples panel failed:', error);
+    const payload = { content: '❌ Could not load/update the examples panel. Check the server logs.', ephemeral: true, allowedMentions: { parse: [] } };
+    if (interaction.deferred || interaction.replied) await interaction.editReply(payload).catch(() => {});
+    else await interaction.reply(payload).catch(() => {});
+    return true;
+  }
+  return true;
+}
 
 async function migrate(){await store.migrate();}
 function isManager(message){return Boolean(message.member?.permissions?.has(PermissionFlagsBits.ManageGuild));}
@@ -131,7 +296,7 @@ async function runDiagnostics(message) {
   try {
     const dbHealth=await store.databaseCheck();
     lines.push('PostgreSQL: ✅ Connected ('+dbHealth.database_name+'/'+dbHealth.schema_name+')');
-    lines.push('Schema tables: ✅ '+['knowledge_table','curated_table','directory_table','conversations_table','optouts_table'].length+'/5 present');
+    lines.push('Schema tables: ✅ '+['knowledge_table','curated_table','directory_table','conversations_table','optouts_table','manual_examples_table'].length+'/6 present');
     lines.push('Search vectors: '+(Object.values(dbHealth.searchVectors||{}).every(value=>Number(value)===0)?'✅ no NULL vectors':'⚠️ '+JSON.stringify(dbHealth.searchVectors)));
   } catch(error) {
     lines.push('PostgreSQL/schema: ❌ '+String(error?.message||error).slice(0,180));
@@ -184,11 +349,19 @@ async function handleAdminCommands(message){
   const normalized=command.toLowerCase();
   const knowledgeCommand=normalized==='!noam-knowledge-list'||normalized.startsWith('!noam-knowledge-add ')||normalized.startsWith('!noam-knowledge-delete ');
   const directoryCommand=normalized==='!noam-member-list'||normalized.startsWith('!noam-member-set ')||normalized.startsWith('!noam-member-delete ');
-  if(!['!noam-collect','!noam-status','!noam-diagnose'].includes(normalized)&&!knowledgeCommand&&!directoryCommand) return false;
+  if(!['!noam-collect','!noam-status','!noam-diagnose','!noam-reset-history'].includes(normalized)&&!knowledgeCommand&&!directoryCommand) return false;
   if(!isManager(message)){await message.reply({content:'You need Manage Server permission to use this control.',allowedMentions:{parse:[]}});return true;}
   if(knowledgeCommand){await handleKnowledgeCommands(message,normalized);return true;}
   if(directoryCommand){await handleDirectoryCommands(message,normalized);return true;}
   if(normalized==='!noam-diagnose'){ await runDiagnostics(message); return true; }
+  if(normalized==='!noam-reset-history'){
+    const cleared=await store.deleteHistory(message.channelId,message.author.id);
+    await message.reply({content:cleared
+      ? '✅ Your Noam conversation history in this channel has been cleared.'
+      : 'No stored Noam conversation history for you in this channel.',
+      allowedMentions:{parse:[]}});
+    return true;
+  }
   if(normalized==='!noam-status'){
     const s=await store.collectionStats();
     await message.reply({content:[
@@ -200,6 +373,7 @@ async function handleAdminCommands(message){
       'Collection notice acknowledged: '+(config.collectionNoticeAcknowledged?'Yes':'No'),
       'Live collection enabled: '+(config.collectionEnabled?'Yes':'No'),
       'Allowlisted collection channels: '+(config.collectionChannelIds?.length||0)+' (NOAM_COLLECTION_CHANNEL_IDS)',
+      'Manual style examples: '+Number(s.manual_examples_count||0)+' (manage via /noam-examples)',
     ].join('\n'),allowedMentions:{parse:[]}});
     return true;
   }
@@ -291,7 +465,10 @@ async function handleChat(message){
     mark('member_directory_lookup',at);
     stage='noam_style_examples';
     at=Date.now();
-    const examples=await store.noamStyleExamples(message.guild.id,config.noamUserIds,question,20);
+    const manualAll=await store.listManualStyleExamples(message.guild.id,MANUAL_EXAMPLE_LIMIT);
+    const budget=styleExampleBudget(manualAll.length);
+    const manualExamples=manualAll.slice(0,budget.manual);
+    const examples=await store.noamStyleExamples(message.guild.id,config.noamUserIds,question,budget.auto);
     mark('noam_style_examples',at);
     stage='recent_context';
     at=Date.now();
@@ -304,7 +481,7 @@ async function handleChat(message){
     mark('ranking_context',at);
     stage='gemini_generation';
     at=Date.now();
-    const reply=await ai.generateReply({question:question.slice(0,2000),history,knowledge,directory,noamExamples:examples,recentContext,rankingContext,
+    const reply=await ai.generateReply({question:question.slice(0,2000),history,knowledge,directory,noamExamples:examples,manualExamples,recentContext,rankingContext,
       memberName:message.member?.displayName||message.author.username});
     mark('gemini_generation',at);
     stage='discord_webhook_delivery';
@@ -317,7 +494,7 @@ async function handleChat(message){
       {role:'user',content:question.slice(0,2000)},{role:'assistant',content:reply}]);
     mark('conversation_history_save',at);
     console.log('[NoamAI][CHAT_OK]',{requestId,stage:'complete',totalMs:Date.now()-startedAt,timings,
-      trigger:trigger.reason,knowledgeHits:knowledge.length,directoryHits:directory.length,styleExamples:examples.length,recentContext:recentContext.length,replyLength:reply.length});
+      trigger:trigger.reason,knowledgeHits:knowledge.length,directoryHits:directory.length,styleExamples:examples.length,manualExamples:manualExamples.length,recentContext:recentContext.length,replyLength:reply.length});
   }catch(error){
     const diagnostic={
       requestId,stage,totalMs:Date.now()-startedAt,timings,
@@ -353,4 +530,4 @@ async function handleMessageUpdate(oldMessage,newMessage){
   if(!newMessage?.id) return;
   await collector.handleMessageUpdate(oldMessage,newMessage).catch(error=>console.error('[NoamAI] Edited-message sync failed:',error?.message||error));
 }
-module.exports={migrate,handleMessage,handleMessageDelete,handleMessageUpdate};
+module.exports={migrate,handleMessage,handleMessageDelete,handleMessageUpdate,commands,handleExamplesInteraction};

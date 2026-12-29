@@ -60,11 +60,29 @@ function normalizeForDedupe(content) {
   return String(content || '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-// Style examples should sound like conversation, not bot commands, bare
-// links, mentions, or one-word reactions.
+// Style examples should sound like casual conversation, not bot commands,
+// bare links, mentions, one-word reactions, or announcements. Long formal
+// posts (official updates) taught the AI an authoritative register, so
+// announcement-like messages are excluded from the style pool entirely.
+function isAnnouncementLike(content) {
+  const text = String(content || '').trim();
+  if (text.length > 600) return true;
+  if (/@everyone|@here/.test(text)) return true;
+  if (/^#{1,3}\s/m.test(text)) return true; // markdown heading
+  const linkCount = (text.match(/https?:\/\/\S+/gi) || []).length;
+  if (linkCount >= 2) return true;
+  const boldCount = (text.match(/\*\*[^*]+\*\*/g) || []).length;
+  const bulletLines = (text.match(/^\s*[-*•]\s+/gm) || []).length;
+  const quoteLines = (text.match(/^>\s/gm) || []).length;
+  if (boldCount >= 3 || bulletLines >= 3 || quoteLines >= 3) return true;
+  if (boldCount + bulletLines + quoteLines + linkCount >= 4) return true;
+  return false;
+}
+
 function isUsableStyleExample(content) {
   const text = String(content || '').trim();
   if (text.length < 12) return false;
+  if (isAnnouncementLike(text)) return false;
   if (/^[!/.]/.test(text)) return false; // command-like
   const withoutLinks = text.replace(/https?:\/\/\S+/gi, '').trim();
   if (withoutLinks.length < 12) return false; // link-only / link + tag
@@ -123,7 +141,14 @@ function selectStyleExamples(candidates, { question = '', limit = 20, maxChars =
 
   const selected = [];
   const bucketCounts = { short: 0, medium: 0, long: 0 };
-  const bucketSoftCap = Math.max(2, Math.ceil(limit / 3));
+  // Casual chat is mostly short/medium. Long examples are capped at ~15-20%
+  // (they skew formal/announcement-like); the old 1/3 long share is what
+  // pushed the AI towards an authoritative register.
+  const bucketSoftCaps = {
+    short: Math.max(2, Math.ceil(limit * 0.55)),
+    medium: Math.max(2, Math.ceil(limit * 0.5)),
+    long: Math.max(1, Math.floor(limit * 0.2)),
+  };
   let totalChars = 0;
   const remaining = [...usable];
   while (selected.length < limit && remaining.length) {
@@ -131,7 +156,8 @@ function selectStyleExamples(candidates, { question = '', limit = 20, maxChars =
     let bestScore = -Infinity;
     for (let i = 0; i < remaining.length; i += 1) {
       const item = remaining[i];
-      const bucketPenalty = bucketCounts[item.bucket] >= bucketSoftCap ? 2.5 : 0;
+      const overCap = bucketCounts[item.bucket] >= bucketSoftCaps[item.bucket];
+      const bucketPenalty = overCap ? (item.bucket === 'long' ? 8 : 2.5) : 0;
       const adjusted = item.score - bucketPenalty;
       if (adjusted > bestScore) { bestScore = adjusted; bestIndex = i; }
     }
@@ -143,6 +169,58 @@ function selectStyleExamples(candidates, { question = '', limit = 20, maxChars =
     totalChars += clippedLength;
   }
   return selected;
+}
+
+// Manual (hand-picked) examples are prioritised: up to 10 are injected
+// first and labelled as the strongest voice reference, and the auto sample
+// shrinks so the prompt stays balanced. Manual examples never completely
+// replace the auto sample.
+const MANUAL_EXAMPLE_LIMIT = 30;
+const MANUAL_EXAMPLE_INJECT_LIMIT = 10;
+
+function styleExampleBudget(manualCount) {
+  const manual = Math.max(0, Math.min(MANUAL_EXAMPLE_INJECT_LIMIT, Number(manualCount) || 0));
+  return { manual, auto: manual > 0 ? 14 : 20 };
+}
+
+function validateManualExample(content) {
+  const text = String(content || '').trim();
+  if (text.length < 2) return { ok: false, error: 'Example is too short (minimum 2 characters).' };
+  if (text.length > 500) return { ok: false, error: 'Example is too long (maximum 500 characters).' };
+  return { ok: true, content: text };
+}
+
+// Ephemeral /noam-examples view: manual examples first (with IDs for
+// removal), then the auto sample that would be injected. Truncated to fit
+// one Discord message, with an omitted-count note.
+function formatExamplesView(manualExamples, autoExamples, { sampleQuestion = '', maxLength = 1950 } = {}) {
+  const manual = manualExamples || [];
+  const auto = autoExamples || [];
+  const budget = styleExampleBudget(manual.length);
+  const clip = (text, n) => {
+    const value = String(text || '').replace(/\s+/g, ' ').trim();
+    return value.length > n ? value.slice(0, n - 1) + '…' : value;
+  };
+  const lines = [
+    '**Noam style examples**' + (sampleQuestion ? ' (auto sample for: "' + clip(sampleQuestion, 80) + '")' : ''),
+    '',
+    '**Manual (hand-picked, prioritised — newest ' + budget.manual + ' injected first):**',
+  ];
+  if (!manual.length) lines.push('None yet. Add real Noam lines with `/noam-examples add`.');
+  manual.forEach((item, index) => {
+    const injected = index < budget.manual ? ' ★' : '';
+    lines.push('`#' + item.id + '`' + injected + ' ' + clip(item.content, 160));
+  });
+  lines.push('', '**Auto (collected Noam messages, ' + auto.length + ' injected):**');
+  if (!auto.length) lines.push('None collected yet — run `!noam-collect`.');
+  auto.forEach((item) => lines.push('- ' + clip(item.content, 160)));
+  let omitted = 0;
+  while (lines.join('\n').length > maxLength && lines.length > 4) {
+    lines.pop();
+    omitted += 1;
+  }
+  if (omitted) lines.push('…and ' + omitted + ' more (truncated for display).');
+  return lines.join('\n').slice(0, maxLength);
 }
 
 // Merge keyword-relevant recent messages with the latest General Chat
@@ -162,10 +240,16 @@ function mergeRecentContext(relevant, latest, { limit = 12, excludeMessageId = n
 
 module.exports = {
   NOAM_NAME_PATTERN,
+  MANUAL_EXAMPLE_LIMIT,
+  MANUAL_EXAMPLE_INJECT_LIMIT,
   stripBotMention,
   detectNoamTrigger,
   noamChannelMode,
+  isAnnouncementLike,
   isUsableStyleExample,
   selectStyleExamples,
+  styleExampleBudget,
+  validateManualExample,
+  formatExamplesView,
   mergeRecentContext,
 };
