@@ -176,6 +176,10 @@ async function publish(i) {
         new MediaGalleryItemBuilder().setURL('attachment://' + d.imageFilename).setDescription('Giveaway prize image')
       ));
       files.push(new AttachmentBuilder(d.imageBuffer, { name: d.imageFilename }));
+    } else if (typeof d.imageUrl === 'string' && /^https:\/\//i.test(d.imageUrl)) {
+      components.unshift(new MediaGalleryBuilder().addItems(
+        new MediaGalleryItemBuilder().setURL(d.imageUrl).setDescription('Giveaway prize image')
+      ));
     }
     message = await channel.send({ components, files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
     await db.setGiveawayMessage(giveaway.id, message.id);
