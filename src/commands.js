@@ -38,6 +38,7 @@ const inviteLogger = require('./invite-logger');
 const museFeedback = require('./muse-feedback');
 const unverifiedRole = require('./unverified-role');
 const crustMode = require('./crust-mode');
+const noamAi = require('./noam-ai');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -59,6 +60,7 @@ const commands = [
   crustMode.command,
   ...inviteLogger.commands,
   ...museFeedback.commands,
+  ...noamAi.commands,
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('Send a message to a selected channel.')
@@ -548,6 +550,7 @@ async function handleSay(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (await noamAi.handleExamplesInteraction(interaction)) return;
   if (await giveawaySystem.handleInteraction(interaction)) return;
   if (await crustMode.handleInteraction(interaction)) return;
   if (interaction.isButton() && interaction.customId.startsWith('christmas_tree:')) return christmasTreeSystem.handleButton(interaction);
