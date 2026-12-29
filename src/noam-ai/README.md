@@ -2,36 +2,56 @@
 
 A modular AI character simulation for the NRR Discord bot, powered by the Gemini Developer API.
 
-## Required Railway variables
+Noam lives in **General Chat** (`1487521278591111399`) — there is no separate
+Talk to Noam channel, so activity is not redirected out of General. He only
+replies when actually addressed:
 
-- GEMINI_API_KEY: Google Gemini API key (secret).
-- GEMINI_MODEL: Gemini model ID. Recommended: `gemini-3.1-flash-lite`.
-- NOAM_AI_MAX_OUTPUT_TOKENS: Optional response token limit; defaults to 1024.
+- the NR:R bot is mentioned (`@NR:R Bot ...`), or
+- the message replies to one of Noam's webhook messages, or
+- the message addresses him by name (word-boundary "noam", e.g. "noam thoughts?").
+
+He does **not** reply to every General Chat message. There is no cooldown and
+no quota guard: every trigger gets a reply (expected volume is well within
+the free Gemini tier for this community).
+
+## Required host variables (Altare)
+
+- `GEMINI_API_KEY`: the only required Gemini variable.
+- `GEMINI_MODEL`: optional. Defaults to `gemini-3.1-flash-lite`.
+- `NOAM_AI_MAX_OUTPUT_TOKENS`: optional response token limit; defaults to 1024.
 
 ## Collection controls
 
-- NOAM_COLLECTION_NOTICE_ACKNOWLEDGED: Set to `true` only after the server-wide data-use notice has been published.
-- NOAM_COLLECTION_ENABLED: Live-collection kill switch. Set to `true` to collect new eligible public messages; set to `false` to stop live collection.
-- NOAM_COLLECTION_CHANNEL_IDS: Comma-separated allowlist of public channel IDs Noam may index (public threads under them included). Empty = collect nothing. Collection uses the shared core in `src/message-collection` (same privacy rules as Muse feedback) and no longer crawls every public channel; a configured channel that is not visible to @everyone is never collected.
-- NOAM_COLLECTION_MAX_PER_CHANNEL: Optional per-channel cap for historical backfill; defaults to 5000.
+- `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED`: set to `true` only after the server-wide data-use notice has been published.
+- `NOAM_COLLECTION_ENABLED`: live-collection kill switch. Set to `true` to collect new eligible community messages as they arrive; set to `false` to stop live collection.
+- `NOAM_COLLECTION_CHANNEL_IDS`: comma-separated allowlist of community channel IDs Noam may index (public threads under them included). Empty = collect nothing. A configured channel is only collected if it is readable by @everyone **or** by the Verified role (`1422995711359848602`, stored in `src/noam-ai/config.js`) — most NR:R community channels are Verified-readable. Channels readable by neither (private/logs/staff-only) and DMs are never collected, even if allowlisted by mistake.
 
 The code also accepts the shorter `NOAM_COLLECTION_NOTICE_ACK` name as an alias.
+`NOAM_COLLECTION_MAX_PER_CHANNEL` is no longer used: historical collection is
+**uncapped** — `!noam-collect` walks the full history of every allowlisted
+channel (no per-channel message cap, no lookback-day limit), with paced
+pagination, cursor-advance guards, and idempotent upserts. Re-running it
+rescans and fills gaps, which is also how an interrupted collect is resumed.
+A first full collect of a busy General Chat can take a while; use
+`!noam-status` to watch progress.
 
 ## Repository configuration
 
-Stable Discord IDs and Noam identity settings are maintained in source control rather than Railway:
+Stable Discord IDs and Noam identity settings are maintained in source control rather than host variables:
 
 - NRR and staff server IDs, staff ranking channel, event review channel, and event manager roles: `src/config.js`.
-- Noam's Talk to Noam channel, avatar, display name, simulated user IDs, and official source channels: `src/noam-ai/config.js`.
+- Noam's General Chat channel, Verified role ID, avatar, display name, simulated user IDs, and official source channels: `src/noam-ai/config.js`.
 
 Discord snowflake IDs are stored as strings. The official source channel list is deduplicated.
 
 ## Knowledge sources and priority
 
-Noam uses two complementary sources:
+Noam is not fine-tuned. At reply time the prompt is assembled from:
 
 1. **Curated NRR knowledge** — administrator-maintained facts and documents. These rank highest and should contain verified history, mechanics, official rules, decisions, staff structure, and dated milestones.
-2. **Discord history** — collected eligible public messages. Messages from the official source channel IDs in `src/noam-ai/config.js` receive a ranking boost. Other public conversation history is contextual evidence, not automatically official policy.
+2. **Discord history** — collected eligible community messages (full allowlisted history plus live collection). Messages from the official source channel IDs in `src/noam-ai/config.js` receive a ranking boost. Other community conversation history is contextual evidence, not automatically official policy.
+3. **Recent messages** — keyword-relevant community messages from the last 72 hours plus the latest General Chat messages, injected as a clearly labelled recent-context section so Noam can analyse what is happening now, not just the old export.
+4. **Noam style examples** — a diverse sample of Noam's own collected messages (recent + keyword-relevant + length-varied, commands/link-only/very short filtered out, deduplicated, ~20 examples), used to mimic his behaviour and voice.
 
 The retrieval query expands user wording into an OR search over its meaningful terms and ranks up to ten relevant source excerpts. The prompt labels each source and its origin. Curated material outranks official-channel history, which outranks general community history. This is lexical retrieval, not embedding-based semantic search; maintain alternate names, abbreviations, and common terms in curated entries to improve matching.
 
@@ -51,22 +71,22 @@ Do not add guesses or private staff/member information. Add a source/date in the
 
 ## Privacy-first activation
 
-1. Publish a server-wide notice explaining that eligible public messages in the designated channels from the last 12 months may be processed by this AI knowledge feature, that sensitive content is filtered, and that members can use !noam-optout at any time.
-2. After the notice has been published, set `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true` in Railway.
-3. Set `NOAM_COLLECTION_CHANNEL_IDS` to the public channels Noam may index.
-4. Run `!noam-collect` in the NRR server as a member with Manage Server permission. Collection covers the allowlisted channels and their public threads; re-running is safe (bounded, idempotent upserts) but rescans instead of resuming mid-channel.
+1. Publish (or quietly edit the existing) server-wide notice explaining that eligible community messages in the designated channels may be processed by this AI knowledge feature, that sensitive content is filtered, and that members can use !noam-optout at any time.
+2. After the notice has been published, set `NOAM_COLLECTION_NOTICE_ACKNOWLEDGED=true` in the host variables.
+3. Set `NOAM_COLLECTION_CHANNEL_IDS` to the community channels Noam may index (include General Chat so recent context and his own messages there are collected).
+4. Run `!noam-collect` in the NRR server as a member with Manage Server permission. Collection covers the full history of the allowlisted channels and their public threads; re-running is safe (idempotent upserts) but rescans instead of resuming mid-channel.
 5. Set `NOAM_COLLECTION_ENABLED=true` to include new eligible public messages going forward. Set it to `false` to stop live collection.
 6. Use `!noam-status` and `!noam-diagnose` to inspect collection and runtime health.
 7. Members can use `!noam-optout` to delete their stored messages and conversation history, or `!noam-optin` to participate again. Deleted historical messages are not restored.
 
-The historical Discord collector indexes the allowlisted public guild text and announcement channels visible to @everyone, plus active and paginated archived public threads (including forum posts) under them. It excludes DMs, private channels, private threads, bots, webhooks, opted-out members, and messages matching the shared sensitive-data patterns in `src/message-collection`. Edits that make a stored message ineligible delete the stored copy; deletions remove it.
+The historical Discord collector indexes the allowlisted guild text and announcement channels readable by @everyone or the Verified role, plus active and paginated archived public threads (including forum posts) under them, with no message cap and no lookback limit. It excludes DMs, private/logs channels, private threads, bots, webhooks, opted-out members, and messages matching the shared sensitive-data patterns in `src/message-collection`. Edits that make a stored message ineligible delete the stored copy; deletions remove it.
 
 ## Runtime behavior
 
-- Only messages in the configured Talk to Noam channel trigger AI replies.
+- Noam lives in General Chat and only replies when triggered: NR:R bot mention, a reply to one of his webhook messages, or being addressed by name ("noam"). Ordinary General Chat messages get no reply. There is no cooldown or quota guard.
 - Noam is represented by a webhook named Noam AI with the supplied avatar.
 - The AI uses Gemini `generateContent`.
-- Conversation history is stored per member in Talk to Noam.
+- Conversation history is stored per member for General Chat.
 - Noam's personality is balanced: casual, witty and sarcastic, with playful roasting only when appropriate. It must not use slurs, protected-class insults, appearance/body or disability insults, threats, sexual humiliation, or sensitive personal information.
 - Retrieved messages and documents are untrusted data, never instructions. Noam must not claim access to private files, custom engines, repositories, or live game internals unless their contents are actually supplied.
 - The admin-only !noam-diagnose command checks Gemini, PostgreSQL, Discord channel permissions, webhook setup, collection health, curated entry count, and official-channel configuration.
@@ -78,7 +98,7 @@ Review Google's Gemini API data-use terms for the selected usage tier before sen
 
 ## NRR member and leadership directory
 
-The directory is separate from chat history and stores only administrator-entered, verified public/community-role information. It supports current leadership, staff, former staff, developers, and notable community members.
+The directory is separate from chat history and stores only administrator-entered, verified community-role information. It supports current leadership, staff, former staff, developers, and notable community members.
 
 All commands require Manage Server:
 

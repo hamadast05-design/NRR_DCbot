@@ -1,0 +1,211 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  detectNoamTrigger,
+  isUsableStyleExample,
+  selectStyleExamples,
+  mergeRecentContext,
+} = require('../src/noam-ai/logic');
+const {
+  isCollectableParent,
+  canReadCollectableChannel,
+} = require('../src/noam-ai/collector');
+const { createCollector } = require('../src/message-collection');
+
+const VERIFIED = '1422995711359848602';
+const EVERYONE = '1082454086231801916';
+
+function fakeChannel({ type = 0, readableBy = [], parent = null } = {}) {
+  return {
+    type,
+    parent,
+    guild: {
+      roles: {
+        everyone: { id: EVERYONE },
+        cache: new Map([[VERIFIED, { id: VERIFIED }]]),
+      },
+    },
+    isDMBased: () => false,
+    permissionsFor: (role) => ({
+      has: () => readableBy.includes(role?.id || role),
+    }),
+  };
+}
+
+test('collection accepts @everyone-readable and Verified-readable channels', () => {
+  assert.equal(isCollectableParent(fakeChannel({ readableBy: [EVERYONE] }), VERIFIED), true);
+  assert.equal(isCollectableParent(fakeChannel({ readableBy: [VERIFIED] }), VERIFIED), true);
+  assert.equal(canReadCollectableChannel(fakeChannel({ readableBy: [VERIFIED] }), VERIFIED), true);
+});
+
+test('collection never accepts private/logs channels readable by neither', () => {
+  assert.equal(isCollectableParent(fakeChannel({ readableBy: [] }), VERIFIED), false);
+  assert.equal(isCollectableParent(fakeChannel({ readableBy: ['999999999999999999'] }), VERIFIED), false);
+  assert.equal(canReadCollectableChannel(fakeChannel({ readableBy: [] }), VERIFIED), false);
+});
+
+test('public threads inherit the Verified-readable gate from their parent', () => {
+  const verifiedParent = fakeChannel({ type: 15, readableBy: [VERIFIED] });
+  const privateParent = fakeChannel({ type: 15, readableBy: [] });
+  assert.equal(
+    canReadCollectableChannel(fakeChannel({ type: 11, parent: verifiedParent }), VERIFIED),
+    true,
+  );
+  assert.equal(
+    canReadCollectableChannel(fakeChannel({ type: 11, parent: privateParent }), VERIFIED),
+    false,
+  );
+});
+
+test('trigger: bot mention, with the mention stripped from the question', () => {
+  const bot = '111111111111111111';
+  const result = detectNoamTrigger({ content: `<@${bot}> what happened yesterday?`, botUserId: bot });
+  assert.equal(result.triggered, true);
+  assert.equal(result.reason, 'bot-mention');
+  assert.equal(result.question, 'what happened yesterday?');
+  assert.equal(
+    detectNoamTrigger({ content: 'hey', botUserId: bot, mentionedUserIds: [bot] }).triggered,
+    true,
+  );
+});
+
+test('trigger: addressing Noam by name, but not ordinary General Chat', () => {
+  assert.equal(detectNoamTrigger({ content: 'noam what do you think' }).reason, 'name');
+  assert.equal(detectNoamTrigger({ content: "Noam's take on this?" }).triggered, true);
+  assert.equal(detectNoamTrigger({ content: 'anyone hosting tonight?' }).triggered, false);
+  assert.equal(detectNoamTrigger({ content: 'the noams are coming' }).triggered, false);
+});
+
+test('trigger: replying to a Noam webhook message only', () => {
+  const hook = '222222222222222222';
+  assert.equal(
+    detectNoamTrigger({ content: 'lol true', repliedToWebhookId: hook, noamWebhookId: hook }).reason,
+    'reply-to-noam',
+  );
+  assert.equal(
+    detectNoamTrigger({ content: 'lol true', repliedToWebhookId: '333333333333333333', noamWebhookId: hook }).triggered,
+    false,
+  );
+  assert.equal(detectNoamTrigger({ content: 'lol true' }).triggered, false);
+});
+
+test('style examples filter commands, links-only, and very short messages', () => {
+  assert.equal(isUsableStyleExample('!noam-status please run this now'), false);
+  assert.equal(isUsableStyleExample('https://example.com/some/long/link'), false);
+  assert.equal(isUsableStyleExample('lol'), false);
+  assert.equal(isUsableStyleExample('we are not losing that map again, trust me'), true);
+});
+
+test('style selection dedupes, prefers relevance, and spreads lengths', () => {
+  const base = Date.UTC(2026, 11, 1);
+  const candidates = [
+    { message_id: '1', content: 'the hosting queue was a disaster yesterday honestly', created_at: base, source_pool: 'relevant' },
+    { message_id: '2', content: 'the hosting queue was a disaster yesterday honestly', created_at: base + 1000, source_pool: 'recent' },
+    { message_id: '3', content: '!host now please everyone join', created_at: base + 2000, source_pool: 'recent' },
+    { message_id: '4', content: 'https://example.com/clip', created_at: base + 3000, source_pool: 'recent' },
+    { message_id: '5', content: 'gg that was clean', created_at: base + 4000, source_pool: 'recent' },
+    {
+      message_id: '6',
+      content: 'listen, if nobody is going to host properly then do not complain when the server is empty, it is that simple and it happens every single week without fail',
+      created_at: base + 5000,
+      source_pool: 'varied',
+    },
+    { message_id: '7', content: 'ranked when, i am bored', created_at: base + 6000, source_pool: 'recent' },
+  ];
+  const picked = selectStyleExamples(candidates, { question: 'hosting queue', limit: 4 });
+  const contents = picked.map((item) => item.content);
+  assert.equal(new Set(contents).size, contents.length, 'no duplicates');
+  assert.ok(contents.some((content) => content.includes('hosting queue')), 'relevant example kept');
+  assert.ok(!contents.some((content) => content.startsWith('!')), 'commands filtered');
+  assert.ok(!contents.some((content) => content.startsWith('https://')), 'link-only filtered');
+  assert.ok(picked.length <= 4);
+});
+
+test('recent context merges, dedupes, excludes the trigger, newest last', () => {
+  const relevant = [
+    { message_id: 'a', username: 'x', content: 'hosting tonight?', created_at: '2026-12-29T08:00:00Z' },
+    { message_id: 'b', username: 'y', content: 'queue is full', created_at: '2026-12-29T09:00:00Z' },
+  ];
+  const latest = [
+    { message_id: 'b', username: 'y', content: 'queue is full', created_at: '2026-12-29T09:00:00Z' },
+    { message_id: 'c', username: 'z', content: 'noam thoughts?', created_at: '2026-12-29T09:05:00Z' },
+  ];
+  const merged = mergeRecentContext(relevant, latest, { excludeMessageId: 'c' });
+  assert.deepEqual(merged.map((item) => item.message_id), ['a', 'b']);
+});
+
+function fakeGuildWithMessages(total, { repeatPage = false } = {}) {
+  const channelId = '1487521278591111399';
+  const messages = Array.from({ length: total }, (_, i) => ({
+    id: String(2000000000000000000n - BigInt(i)),
+    guildId: '1082454086231801916',
+    channelId,
+    author: { id: '444444444444444444', username: 'member', bot: false },
+    content: `message number ${i} about hosting`,
+    // Deliberately ancient: uncapped backfill must not apply a lookback.
+    createdTimestamp: Date.UTC(2020, 0, 1) + i * 1000,
+    channel: { id: channelId },
+  }));
+  const channel = {
+    id: channelId,
+    messages: {
+      fetch: async ({ limit, before }) => {
+        let start = 0;
+        if (before && !repeatPage) {
+          start = messages.findIndex((message) => message.id === before) + 1;
+        }
+        const page = messages.slice(start, start + limit);
+        return { size: page.length, values: () => page.values() };
+      },
+    },
+  };
+  return {
+    channelId,
+    guild: {
+      channels: {
+        cache: new Map([[channelId, channel]]),
+        fetch: async () => channel,
+      },
+    },
+  };
+}
+
+test('uncapped backfill walks full history beyond old caps and lookback', async () => {
+  const { channelId, guild } = fakeGuildWithMessages(250);
+  const stored = [];
+  const collector = createCollector({
+    isReady: () => true,
+    channelIds: [channelId],
+    guildId: '1082454086231801916',
+    store: {
+      isOptedOut: async () => false,
+      storeMessage: async (record) => { stored.push(record.messageId); },
+      deleteMessage: async () => 1,
+    },
+    backfillMaxDays: null,
+    backfillMaxPerChannel: null,
+  });
+  const result = await collector.backfill(guild);
+  assert.equal(result.stored, 250);
+  assert.equal(result.days, null);
+  assert.equal(new Set(stored).size, 250);
+});
+
+test('uncapped backfill stops when the pagination cursor does not advance', async () => {
+  const { channelId, guild } = fakeGuildWithMessages(250, { repeatPage: true });
+  const collector = createCollector({
+    isReady: () => true,
+    channelIds: [channelId],
+    guildId: '1082454086231801916',
+    store: {
+      isOptedOut: async () => false,
+      storeMessage: async () => {},
+      deleteMessage: async () => 1,
+    },
+    backfillMaxDays: null,
+    backfillMaxPerChannel: null,
+  });
+  const result = await collector.backfill(guild);
+  // First page (100) + one repeated page detected by the cursor guard.
+  assert.ok(result.scanned <= 200, `scanned ${result.scanned}`);
+});
