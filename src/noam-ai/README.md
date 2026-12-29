@@ -87,6 +87,7 @@ The historical Discord collector indexes the allowlisted guild text and announce
 
 - Noam lives in General Chat and only replies when triggered: NR:R bot mention, a reply to one of his webhook messages, or being addressed by name ("noam"). Ordinary General Chat messages get no reply. In the testing channel (`1572013456092045423`, old Talk to Noam) he replies to every human message. There is no cooldown or quota guard in either channel.
 - Noam is represented by a webhook named Noam AI with the supplied avatar (one webhook per channel; credentials are stored per channel ID).
+- If generation fails, Noam himself says "one sec im refreshing my tab" via the webhook (no plain bot error message); diagnostics are still logged server-side.
 - The AI uses Gemini `generateContent`.
 - Conversation history is stored per member per channel, so General and testing conversations do not mix.
 - Noam's personality is balanced: casual, witty and sarcastic, with playful roasting only when appropriate. It must not use slurs, protected-class insults, appearance/body or disability insults, threats, sexual humiliation, or sensitive personal information.

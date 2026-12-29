@@ -328,7 +328,9 @@ async function handleChat(message){
       stack:String(error?.stack||'').split('\\n').slice(0,6).join(' | '),
     };
     console.error('[NoamAI][CHAT_FAILURE]',diagnostic);
-    await message.reply({content:'I ran into a problem generating a response. Please try again in a little while. (Ref: '+requestId.slice(0,8)+')',allowedMentions:{parse:[]}}).catch(replyError=>{
+    // In-character error line, sent as Noam himself via webhook (exact
+    // wording, Alfadil 2026-12-29). No plain bot fallback if this fails.
+    await sendAsNoam(message.channel,'one sec im refreshing my tab').catch(replyError=>{
       console.error('[NoamAI][ERROR_NOTICE_FAILURE]',{requestId,message:String(replyError?.message||replyError).slice(0,250)});
     });
   }
