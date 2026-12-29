@@ -75,7 +75,7 @@ function createPanel(d) {
     line('Giveaway announcement message', d.announcementTemplate ? 'Custom message set' : 'Default message', 'text:announcement', 'message');
     line('Winner DM message', d.winnerDmTemplate ? 'Custom message set' : 'Default message', 'text:winnerdm', 'message');
   } else {
-    line('Prize image', d.imageBuffer ? 'Image uploaded' : 'No image uploaded', 'image', 'palette');
+    line('Prize image', d.imageBuffer ? 'Image uploaded' : d.imageUrl ? 'Backup URL set' : 'No image uploaded', 'image', 'palette');
     line('Accent color', d.color, 'text:color', 'palette');
   }
   panel.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large));
@@ -123,9 +123,14 @@ async function openImageModal(i) {
   const modal = new ModalBuilder().setCustomId(PREFIX + 'submit:image').setTitle('Upload giveaway image');
   modal.addLabelComponents(new LabelBuilder()
     .setLabel('Prize image')
-    .setDescription('Upload an image to display in the giveaway announcement.')
-    .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(1).setMaxValues(1).setRequired(true))
+    .setDescription('Upload an image. If the upload fails, the backup URL below will be used.')
+    .setFileUploadComponent(new FileUploadBuilder().setCustomId('image').setMinValues(0).setMaxValues(1).setRequired(false))
   );
+  modal.addComponents(new ActionRowBuilder().addComponents(
+    new TextInputBuilder().setCustomId('backup_url').setLabel('Backup image URL (optional)')
+      .setStyle(TextInputStyle.Short).setPlaceholder('https://example.com/image.png')
+      .setMaxLength(1000).setRequired(false)
+  ));
   return i.showModal(modal);
 }
 async function publish(i) {
@@ -148,7 +153,7 @@ async function publish(i) {
       settings: {
         requiredRoles: d.requiredRoles, requiredBoosts: d.requiredBoosts,
         dailyMessages: d.dailyMessages, extraEntries: d.extraEntries,
-        winnerRoleIds: d.winnerRoleIds, imageUrl: null, color: d.color,
+        winnerRoleIds: d.winnerRoleIds, imageUrl: d.imageUrl || null, color: d.color,
         announcementTemplate: d.announcementTemplate, winnerDmTemplate: d.winnerDmTemplate,
       },
     });
@@ -227,17 +232,34 @@ async function handleInteraction(i) {
     const d = getDraft(i);
     if (field === 'image') {
       const attachment = i.fields.getUploadedFiles('image')?.first();
-      if (!attachment?.url) return i.reply({ content: '❌ Please upload an image file.', ephemeral: true });
+      const backupUrl = i.fields.getTextInputValue('backup_url').trim();
+      let validBackupUrl = null;
+      if (backupUrl) {
+        try { const url = new URL(backupUrl); if (url.protocol !== 'https:') throw new Error(); validBackupUrl = url.toString(); }
+        catch { return i.reply({ content: '❌ The backup image URL must be a valid HTTPS URL.', ephemeral: true }); }
+      }
+      if (!attachment?.url && !validBackupUrl) return i.reply({ content: '❌ Upload an image or provide a backup image URL.', ephemeral: true });
       await i.deferUpdate();
       try {
-        const response = await fetch(attachment.url);
-        if (!response.ok) throw new Error('Discord upload could not be downloaded (' + response.status + ').');
-        const contentType = response.headers.get('content-type') || attachment.contentType || '';
-        if (!contentType.startsWith('image/')) throw new Error('The uploaded file is not an image.');
-        const buffer = Buffer.from(await response.arrayBuffer());
-        if (!buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('The image must be smaller than 20 MB.');
-        d.imageBuffer = buffer;
-        d.imageFilename = String(attachment.name || 'giveaway-image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+        d.imageBuffer = null;
+        d.imageFilename = null;
+        d.imageUrl = validBackupUrl;
+        if (attachment?.url) {
+          try {
+            const response = await fetch(attachment.url);
+            if (!response.ok) throw new Error('Discord upload could not be downloaded (' + response.status + ').');
+            const contentType = response.headers.get('content-type') || attachment.contentType || '';
+            if (!contentType.startsWith('image/')) throw new Error('The uploaded file is not an image.');
+            const buffer = Buffer.from(await response.arrayBuffer());
+            if (!buffer.length || buffer.length > 20 * 1024 * 1024) throw new Error('The image must be smaller than 20 MB.');
+            d.imageBuffer = buffer;
+            d.imageFilename = String(attachment.name || 'giveaway-image.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+            d.imageUrl = null;
+          } catch (uploadError) {
+            if (!validBackupUrl) throw uploadError;
+            console.warn('[Giveaways] Creation image upload failed; using optional backup URL:', uploadError.message);
+          }
+        }
         d.page = 'appearance';
         return i.editReply({ components: [createPanel(d)], flags: MessageFlags.IsComponentsV2 });
       } catch (error) {
