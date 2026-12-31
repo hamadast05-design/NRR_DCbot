@@ -35,7 +35,7 @@ function previewEmbed(winners) {
     .setTitle('🏆 2026 OG — Final Top 50')
     .setDescription(lines.join('\n'))
     .addFields(
-      { name: 'Recognition period', value: 'January 1 – December 31, 2026 (UTC)', inline: true },
+      { name: 'Recognition period', value: 'January 1 – December 31, 2026 (Saudi Arabia time, UTC+3)', inline: true },
       { name: 'Recipients', value: '50 current server members', inline: true },
       { name: 'Role', value: '<@&' + ROLE_ID + '>', inline: true },
     )
@@ -45,7 +45,7 @@ function previewEmbed(winners) {
 async function preparePreview(interaction) {
   if (!isYearClosed()) {
     return interaction.reply({
-      content: '⏳ The 2026 window is still open. The final ranking becomes available after December 31 ends in UTC (03:00 Saudi time on January 1).',
+      content: '⏳ The 2026 window is still open. The final ranking becomes available when December 31 ends in Saudi Arabia (12:00 AM KSA, January 1).',
       ephemeral: true,
     });
   }
@@ -114,7 +114,7 @@ async function awardRole(interaction) {
         continue;
       }
       try {
-        await winner.member.roles.add(role, '2026 OG recognition: Top 50 message activity from 2026');
+        await winner.member.roles.add(role, '2026 OG recognition: Top 50 message activity from 2026 (Saudi Arabia time)');
         added += 1;
       } catch (error) {
         failed.push(winner.userId);
@@ -129,7 +129,7 @@ async function awardRole(interaction) {
         `**Newly awarded:** ${added}\n**Already had the role:** ${alreadyHad}\n**Failed:** ${failed.length}` +
         (failed.length ? '\n\nFailed member IDs: ' + failed.join(', ') : '')
       )
-      .setFooter({ text: 'Top 50 ranked current members · staff included · 2026 calendar year' });
+      .setFooter({ text: 'Top 50 ranked current members · staff included · 2026 Saudi calendar year' });
     return interaction.editReply({ content: 'The 2026 OG role distribution has finished.', embeds: [embed], components: [], allowedMentions: { parse: [] } });
   } catch (error) {
     console.error('[2026 OG] Award process failed:', error);
