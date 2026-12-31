@@ -28,3 +28,29 @@ test('oversized batches can be divided without losing or reordering rows', () =>
   assert.deepEqual(right, rows.slice(3));
   assert.deepEqual([...left, ...right], rows);
 });
+
+test('exporter writes a real ZIP volume from paginated records', async () => {
+  const fs = require('node:fs/promises');
+  const { createExportVolumes, cleanupExport } = require('../src/nrr-2026-recap/exporter');
+  const row = {
+    message_id: '1', guild_id: 'guild', channel_id: '2', channel_name: 'general',
+    author_id: '3', author_name: 'Member', content: 'hello archive',
+    reply_to_message_id: null, attachment_count: 0,
+    message_url: 'https://discord.com/channels/guild/2/1',
+    created_at: new Date('2026-01-01T00:00:00.000Z'), edited_at: null,
+  };
+  const fakeDb = {
+    countMessages: async () => 1,
+    getMessagesPage: async (_guild, _month, cursor) => cursor ? [] : [row],
+  };
+  const exported = await createExportVolumes({ db: fakeDb, guildId: 'guild' });
+  try {
+    assert.equal(exported.exported, 1);
+    assert.equal(exported.files.length, 1);
+    const zip = await fs.readFile(exported.files[0]);
+    assert.equal(zip.subarray(0, 2).toString(), 'PK');
+    assert.ok(zip.length <= MAX_ZIP_BYTES);
+  } finally {
+    await cleanupExport(exported);
+  }
+});
