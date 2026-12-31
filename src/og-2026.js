@@ -26,7 +26,7 @@ function isSuperuser(interaction) {
 
 const getTopCurrentMembers = collector.getTopCurrentMembers;
 
-function previewEmbed(winners) {
+function previewEmbed(winners, archiveStatus) {
   const lines = winners.map((winner, index) =>
     `${index + 1}. <@${winner.userId}> — **${winner.messageCount.toLocaleString('en-US')}** messages`
   );
@@ -35,30 +35,29 @@ function previewEmbed(winners) {
     .setTitle('🏆 2026 OG — Final Top 50')
     .setDescription(lines.join('\n'))
     .addFields(
-      { name: 'Recognition period', value: 'January 1 – December 31, 2026 (Saudi Arabia time, UTC+3)', inline: true },
+      { name: 'Recognition period', value: 'January 1 – December 31, 2026 (UTC archive window)', inline: true },
       { name: 'Recipients', value: '50 current server members', inline: true },
       { name: 'Role', value: '<@&' + ROLE_ID + '>', inline: true },
+      {
+        name: 'Archive coverage',
+        value: `${archiveStatus.completedChannels}/${archiveStatus.selectedChannels} selected channels completed · ${archiveStatus.savedMessages.toLocaleString('en-US')} messages saved`,
+        inline: false,
+      },
     )
-    .setFooter({ text: 'Staff are included. The ranking uses the independent OG message counter across eligible server channels.' });
+    .setFooter({ text: 'Staff are included. Ranking uses saved recap messages only; unscanned channels are not represented.' });
 }
 
 async function preparePreview(interaction) {
   const yearClosed = isYearClosed();
   await interaction.deferReply();
   try {
-    const scan = await collector.scanGuild(interaction.guild, async progress => {
-      await interaction.editReply({
-        content: `🔎 **2026 OG scan in progress** — ${progress.completed}/${progress.total} eligible channels completed. Currently scanning **#${progress.channelName}** (${progress.pages.toLocaleString('en-US')} pages read in this channel). This message will update as the scan advances.`,
-        embeds: [], components: [],
-      }).catch(() => {});
-    });
-    // An early scan is a useful pre-scan only. Reset channel cursors so the
-    // post-midnight run rescans from newest messages and includes the final hour.
-    if (!yearClosed) await collector.prepareForFinalPass(interaction.guild.id);
+    const archiveStatus = await collector.getArchiveStatus(interaction.guild.id);
     const winners = await getTopCurrentMembers(interaction.guild);
     if (winners.length !== 50) {
       return interaction.editReply({
-        content: `❌ I found only **${winners.length}** current server members in the independent OG ranking. No roles have been awarded; the system requires exactly 50 eligible members.`,
+        content:
+          `❌ The saved recap archive contains enough activity for only **${winners.length}** current eligible members. No roles have been awarded; exactly 50 are required. ` +
+          `Archive coverage: **${archiveStatus.completedChannels}/${archiveStatus.selectedChannels}** selected channels completed. No new scan was started.`,
         embeds: [],
         components: [],
       });
@@ -69,18 +68,21 @@ async function preparePreview(interaction) {
         .setLabel('Award the 2026 OG role to these 50')
         .setStyle(ButtonStyle.Success)
     );
+    const coverage = archiveStatus.completedChannels < archiveStatus.selectedChannels
+      ? `⚠️ **Partial archive:** using the ${archiveStatus.savedMessages.toLocaleString('en-US')} messages already saved from ${archiveStatus.completedChannels}/${archiveStatus.selectedChannels} selected channels. Activity in unfinished channels is not included. No additional scan was started.\n\n`
+      : `✅ Using the saved recap archive (${archiveStatus.savedMessages.toLocaleString('en-US')} messages across ${archiveStatus.completedChannels} completed channels). No additional scan was started.\n\n`;
     return interaction.editReply({
-      content: yearClosed
-        ? `Independent OG scan completed across **${scan.channels}** eligible channels. This ranking does not use the recap archive. Review the final ranking below before awarding the role.`
-        : `✅ Early OG pre-scan completed across **${scan.channels}** eligible channels. This is a preliminary ranking only; the channel cursors have been reset so running /og-2026 again after midnight KSA will capture the remaining messages and produce the final ranking. No role can be awarded yet.`,
-      embeds: [previewEmbed(winners)],
+      content: coverage + (yearClosed
+        ? 'Review the ranking below. The award button will use the saved archive data.'
+        : 'The 2026 recognition window is still open; no role can be awarded yet.'),
+      embeds: [previewEmbed(winners, archiveStatus)],
       components: yearClosed ? [row] : [],
       allowedMentions: { parse: [] },
     });
   } catch (error) {
     console.error('[2026 OG] Preview failed:', error);
     return interaction.editReply({
-      content: '❌ The independent OG scan or ranking failed: ' + String(error?.message || error).slice(0, 700) + '. No roles have been awarded.',
+      content: '❌ The saved recap archive ranking failed: ' + String(error?.message || error).slice(0, 700) + '. No roles have been awarded.',
       embeds: [],
       components: [],
     });
@@ -93,10 +95,10 @@ async function awardRole(interaction) {
   }
   await interaction.deferUpdate();
   try {
-    // The independent OG collector has already completed its own historical scan.
+    // Recalculate from the same persisted recap archive; never start a scan here.
     const winners = await getTopCurrentMembers(interaction.guild);
     if (winners.length !== 50) {
-      return interaction.editReply({ content: `❌ Only ${winners.length} eligible current members remain in the ranking. No roles were awarded.`, embeds: [], components: [] });
+      return interaction.editReply({ content: `❌ Only ${winners.length} eligible current members remain in the saved archive ranking. No roles were awarded.`, embeds: [], components: [] });
     }
 
     const role = await interaction.guild.roles.fetch(ROLE_ID).catch(() => null);
@@ -118,7 +120,7 @@ async function awardRole(interaction) {
         continue;
       }
       try {
-        await winner.member.roles.add(role, '2026 OG recognition: Top 50 message activity from 2026 (Saudi Arabia time)');
+        await winner.member.roles.add(role, '2026 OG recognition: Top 50 message activity from the saved 2026 recap archive');
         added += 1;
       } catch (error) {
         failed.push(winner.userId);
@@ -133,7 +135,7 @@ async function awardRole(interaction) {
         `**Newly awarded:** ${added}\n**Already had the role:** ${alreadyHad}\n**Failed:** ${failed.length}` +
         (failed.length ? '\n\nFailed member IDs: ' + failed.join(', ') : '')
       )
-      .setFooter({ text: 'Top 50 ranked current members · staff included · 2026 Saudi calendar year' });
+      .setFooter({ text: 'Top 50 ranked current members · staff included · saved 2026 recap archive' });
     return interaction.editReply({ content: 'The 2026 OG role distribution has finished.', embeds: [embed], components: [], allowedMentions: { parse: [] } });
   } catch (error) {
     console.error('[2026 OG] Award process failed:', error);
@@ -162,7 +164,6 @@ module.exports = {
   handleInteraction,
   isYearClosed,
   getTopCurrentMembers,
-  scanGuild: collector.scanGuild,
   ROLE_ID,
   YEAR_START,
   YEAR_END,
