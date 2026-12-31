@@ -38,23 +38,11 @@ async function countMessages(g,m,snapshotAt){
 async function getMessagesPage(g,m,cursor=null,limit=1000,snapshotAt=new Date().toISOString()){
  const p=[g,snapshotAt];let where='';
  if(m){p.push(new Date(Date.UTC(2026,m-1,1)).toISOString(),new Date(Date.UTC(2026,m,1)).toISOString());where+=' AND created_at >= $3 AND created_at < $4';}
- if(cursor){p.push(cursor.createdAt,cursor.messageId);where+=' AND (created_at,message_id) > (
-async function deleteMessage(g,m){await db.query('DELETE FROM nrr_recap_2026_messages WHERE guild_id=$1 AND message_id=$2',[g,m]);}
-async function updateMessage(x){await db.query('UPDATE nrr_recap_2026_messages SET channel_name=$4,author_name=$6,content=$7,reply_to_message_id=$8,attachment_count=$9,message_url=$10,edited_at=$11 WHERE message_id=$1 AND guild_id=$2 AND channel_id=$3 AND author_id=$5',[x.message_id,x.guild_id,x.channel_id,x.channel_name,x.author_id,x.author_name,x.content,x.reply_to_message_id,x.attachment_count,x.message_url,x.edited_at]);}
-module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,countMessages,getMessagesPage,deleteMessage,updateMessage};
-+(p.length-1)+'::timestamptz,
-async function deleteMessage(g,m){await db.query('DELETE FROM nrr_recap_2026_messages WHERE guild_id=$1 AND message_id=$2',[g,m]);}
-async function updateMessage(x){await db.query('UPDATE nrr_recap_2026_messages SET channel_name=$4,author_name=$6,content=$7,reply_to_message_id=$8,attachment_count=$9,message_url=$10,edited_at=$11 WHERE message_id=$1 AND guild_id=$2 AND channel_id=$3 AND author_id=$5',[x.message_id,x.guild_id,x.channel_id,x.channel_name,x.author_id,x.author_name,x.content,x.reply_to_message_id,x.attachment_count,x.message_url,x.edited_at]);}
-module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,getMessages,deleteMessage,updateMessage};
-+p.length+'::text)';}
+ if(cursor){p.push(cursor.createdAt,cursor.messageId);const after=String.fromCharCode(62);where+=' AND (created_at,message_id) '+after+' ($'+(p.length-1)+'::timestamptz,$'+p.length+'::text)';}
  p.push(limit);
- const r=await db.query('SELECT message_id,guild_id,channel_id,channel_name,author_id,author_name,content,reply_to_message_id,attachment_count,message_url,created_at,edited_at FROM nrr_recap_2026_messages WHERE guild_id=$1 AND collected_at <= $2'+where+' ORDER BY created_at,message_id LIMIT 
-async function deleteMessage(g,m){await db.query('DELETE FROM nrr_recap_2026_messages WHERE guild_id=$1 AND message_id=$2',[g,m]);}
-async function updateMessage(x){await db.query('UPDATE nrr_recap_2026_messages SET channel_name=$4,author_name=$6,content=$7,reply_to_message_id=$8,attachment_count=$9,message_url=$10,edited_at=$11 WHERE message_id=$1 AND guild_id=$2 AND channel_id=$3 AND author_id=$5',[x.message_id,x.guild_id,x.channel_id,x.channel_name,x.author_id,x.author_name,x.content,x.reply_to_message_id,x.attachment_count,x.message_url,x.edited_at]);}
-module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,getMessages,deleteMessage,updateMessage};
-+p.length,p);
+ const r=await db.query('SELECT message_id,guild_id,channel_id,channel_name,author_id,author_name,content,reply_to_message_id,attachment_count,message_url,created_at,edited_at FROM nrr_recap_2026_messages WHERE guild_id=$1 AND collected_at <= $2'+where+' ORDER BY created_at,message_id LIMIT $'+p.length,p);
  return r.rows;
 }
 async function deleteMessage(g,m){await db.query('DELETE FROM nrr_recap_2026_messages WHERE guild_id=$1 AND message_id=$2',[g,m]);}
 async function updateMessage(x){await db.query('UPDATE nrr_recap_2026_messages SET channel_name=$4,author_name=$6,content=$7,reply_to_message_id=$8,attachment_count=$9,message_url=$10,edited_at=$11 WHERE message_id=$1 AND guild_id=$2 AND channel_id=$3 AND author_id=$5',[x.message_id,x.guild_id,x.channel_id,x.channel_name,x.author_id,x.author_name,x.content,x.reply_to_message_id,x.attachment_count,x.message_url,x.edited_at]);}
-module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,getMessages,deleteMessage,updateMessage};
+module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,countMessages,getMessagesPage,deleteMessage,updateMessage};
