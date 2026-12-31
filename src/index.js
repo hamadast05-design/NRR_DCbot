@@ -26,6 +26,7 @@ const staffRanking = require('./staff-ranking');
 const boosterPerks = require('./booster-perks');
 const voiceHub = require('./voicehub');
 const noamAI = require('./noam-ai');
+const recap2026 = require('./nrr-2026-recap');
 const museFeedback = require('./muse-feedback');
 const gameAdvice = require('./game-advice');
 const crustStaffPoints = require('./crust');
@@ -85,6 +86,7 @@ client.once(Events.ClientReady, async readyClient => {
     await staffSurvey.migrate();
     await inviteLogger.initialize(readyClient);
     await noamAI.migrate();
+    await recap2026.migrate();
     await museFeedback.initialize(readyClient);
     await gameAdvice.initialize(readyClient);
     await db.query('DROP TABLE IF EXISTS nrr_album_cover_posts, nrr_album_cover_schedule, nrr_album_cover_images');
@@ -179,6 +181,7 @@ client.on(Events.GuildMemberUpdate, async (oldMember, newMember) => {
 client.on(Events.MessageDelete, async message => {
   // Chat Revival is intentionally disabled; do not trigger message deletion/revival logic.
   try { await noamAI.handleMessageDelete(message); } catch (error) { console.error('[NoamAI] Message deletion cleanup failed:', error); }
+  try { await recap2026.handleMessageDelete(message); } catch (error) { console.error('[NRRRecap2026] Message deletion cleanup failed:', error); }
   try { await museFeedback.handleMessageDelete(message); } catch (error) { console.error('[MuseFeedback] Message deletion cleanup failed:', error); }
   try { await gameAdvice.handleMessageDelete(message); } catch (error) { console.error('[GameAdvice] Message deletion cleanup failed:', error); }
 });
@@ -186,6 +189,7 @@ client.on(Events.MessageDelete, async message => {
 client.on(Events.MessageUpdate, async (oldMessage, newMessage) => {
   try { await museFeedback.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[MuseFeedback] Message update handling failed:', error); }
   try { await noamAI.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[NoamAI] Message update handling failed:', error); }
+  try { await recap2026.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[NRRRecap2026] Message update handling failed:', error); }
   try { await gameAdvice.handleMessageUpdate(oldMessage, newMessage); } catch (error) { console.error('[GameAdvice] Message update handling failed:', error); }
 });
 

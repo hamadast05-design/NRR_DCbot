@@ -39,6 +39,7 @@ const museFeedback = require('./muse-feedback');
 const unverifiedRole = require('./unverified-role');
 const crustMode = require('./crust-mode');
 const noamAi = require('./noam-ai');
+const recap2026 = require('./nrr-2026-recap');
 
 const COLORS = {
   fame: 0xf1c40f,
@@ -61,6 +62,7 @@ const commands = [
   ...inviteLogger.commands,
   ...museFeedback.commands,
   ...noamAi.commands,
+  ...recap2026.commands,
   new SlashCommandBuilder()
     .setName('say')
     .setDescription('Send a message to a selected channel.')
@@ -550,6 +552,7 @@ async function handleSay(interaction) {
 }
 
 async function handleInteraction(interaction) {
+  if (await recap2026.handleInteraction(interaction)) return;
   if (await noamAi.handleExamplesInteraction(interaction)) return;
   if (await giveawaySystem.handleInteraction(interaction)) return;
   if (await crustMode.handleInteraction(interaction)) return;
