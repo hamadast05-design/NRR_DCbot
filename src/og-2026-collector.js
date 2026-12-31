@@ -1,8 +1,6 @@
 'use strict';
 
 const db = require('./db');
-const { YEAR_START, YEAR_END } = require('./og-2026-logic');
-
 // The recap archive uses the UTC 2026 calendar window and stores only messages
 // that contain text or attachments. OG ranking deliberately uses those exact
 // persisted records; it never starts a second Discord history scan.
