@@ -12,10 +12,8 @@ const { config } = require('./config');
 const db = require('./db');
 const archive = require('./nrr-2026-recap/archive');
 const { SUPERUSER_ID } = require('./access');
+const { ROLE_ID, YEAR_START, YEAR_END, isYearClosed } = require('./og-2026-logic');
 
-const ROLE_ID = '1588235704700248137';
-const YEAR_START = Date.UTC(2026, 0, 1);
-const YEAR_END = Date.UTC(2027, 0, 1);
 const PREFIX = 'og2026';
 const PAGE_SIZE = 100;
 
@@ -23,10 +21,6 @@ const command = new SlashCommandBuilder()
   .setName('og-2026')
   .setDescription('Preview and award the 2026 OG role to NRR’s 50 most active members.')
   .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
-
-function isYearClosed(now = Date.now()) {
-  return Number(now) >= YEAR_END;
-}
 
 function isSuperuser(interaction) {
   return interaction.guildId === config.guildId && interaction.user?.id === SUPERUSER_ID;
