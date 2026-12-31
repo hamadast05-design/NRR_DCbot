@@ -9,13 +9,11 @@ const {
   PermissionFlagsBits,
 } = require('discord.js');
 const { config } = require('./config');
-const db = require('./db');
 const collector = require('./og-2026-collector');
 const { SUPERUSER_ID } = require('./access');
 const { ROLE_ID, YEAR_START, YEAR_END, isYearClosed } = require('./og-2026-logic');
 
 const PREFIX = 'og2026';
-const PAGE_SIZE = 100;
 
 const command = new SlashCommandBuilder()
   .setName('og-2026')
@@ -58,7 +56,7 @@ async function preparePreview(interaction) {
     const winners = await getTopCurrentMembers(interaction.guild);
     if (winners.length !== 50) {
       return interaction.editReply({
-        content: `❌ I found only **${winners.length}** current server members in the archived ranking. No roles have been awarded; the system requires exactly 50 eligible members.`,
+        content: `❌ I found only **${winners.length}** current server members in the independent OG ranking. No roles have been awarded; the system requires exactly 50 eligible members.`,
         embeds: [],
         components: [],
       });
@@ -78,7 +76,7 @@ async function preparePreview(interaction) {
   } catch (error) {
     console.error('[2026 OG] Preview failed:', error);
     return interaction.editReply({
-      content: '❌ The final archive catch-up or ranking failed: ' + String(error?.message || error).slice(0, 700) + '. No roles have been awarded.',
+      content: '❌ The independent OG scan or ranking failed: ' + String(error?.message || error).slice(0, 700) + '. No roles have been awarded.',
       embeds: [],
       components: [],
     });
