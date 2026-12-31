@@ -2,7 +2,8 @@
 const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,StringSelectMenuBuilder,ChannelType,PermissionFlagsBits,AttachmentBuilder}=require('discord.js');
 const {config}=require('../config'), db=require('./database'), a=require('./archive');
 const {SUPERUSER_ID}=require('../access');
-const {randomUUID}=require('node:crypto');\nconst exporter=require('./exporter');
+const {randomUUID}=require('node:crypto');
+const exporter=require('./exporter');
 const PREFIX='nrrrecap2026', CHANNEL_PAGE_SIZE=25; let running=false;
 const commands=[new SlashCommandBuilder().setName('recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)];
 function admin(i){return i.guildId===config.guildId&&i.user?.id===SUPERUSER_ID;}
