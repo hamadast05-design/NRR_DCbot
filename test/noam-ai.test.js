@@ -306,12 +306,32 @@ test('examples panel view lists manual first with ids, then auto, truncated', ()
   assert.ok(truncated.length <= 1950);
 });
 
-test('/noam-examples is a single admin command with no subcommands', () => {
+test('/noam-examples is a single SuperUser-only command with no subcommands', () => {
   process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://u:p@localhost:5432/db';
   const noamAi = require('../src/noam-ai');
   assert.equal(noamAi.commands.length, 1);
   const json = noamAi.commands[0].toJSON();
   assert.equal(json.name, 'noam-examples');
-  assert.equal(json.default_member_permissions, '32'); // ManageGuild
+  assert.equal(json.default_member_permissions, '8'); // Administrator visibility; runtime ID check is the gate
   assert.ok(!(json.options || []).some((option) => option.type === 1), 'no subcommands');
+});
+
+test('/noam-examples gate passes only the SuperUser ID, never admins or roles', () => {
+  const noamAi = require('../src/noam-ai');
+  const { SUPERUSER_ID, ASSISTANT_HOSTER_MANAGER_ROLE_ID } = require('../src/access');
+  const guildId = '1082454086231801916';
+  const adminPerms = { has: () => true }; // Administrator + ManageGuild
+  const asUser = (id, extra = {}) => ({
+    guildId, user: { id }, memberPermissions: adminPerms, ...extra,
+  });
+  assert.equal(noamAi.isExamplesSuperUser(asUser(SUPERUSER_ID)), true);
+  // Another administrator: denied despite full permissions.
+  assert.equal(noamAi.isExamplesSuperUser(asUser('111111111111111111')), false);
+  // Assistant Hoster Manager role holder (isSuperuser() would pass): denied.
+  assert.equal(noamAi.isExamplesSuperUser(asUser('222222222222222222', {
+    member: { roles: { cache: new Map([[ASSISTANT_HOSTER_MANAGER_ROLE_ID, {}]]) } },
+  })), false);
+  // SuperUser ID in the wrong guild / DM: denied.
+  assert.equal(noamAi.isExamplesSuperUser({ guildId: '999', user: { id: SUPERUSER_ID } }), false);
+  assert.equal(noamAi.isExamplesSuperUser({ guildId: null, user: { id: SUPERUSER_ID } }), false);
 });

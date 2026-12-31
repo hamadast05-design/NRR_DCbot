@@ -10,6 +10,7 @@ const store = require('./database');
 const collector = require('./collector');
 const ai = require('./ai');
 const ranking = require('./ranking');
+const { SUPERUSER_ID } = require('../access');
 const { detectNoamTrigger, noamChannelMode, stripBotMention, styleExampleBudget,
   validateManualExample, formatExamplesView, MANUAL_EXAMPLE_LIMIT } = require('./logic');
 // No cooldown and no quota guard (Alfadil, 2026-12-29): every trigger in
@@ -20,27 +21,34 @@ const webhookCache=new Map();
 const noamWebhookIds=new Map();
 
 
-// ---- /noam-examples: ONE ephemeral admin panel (Alfadil, 2026-12-29) ----
+// ---- /noam-examples: ONE ephemeral SuperUser-only panel (Alfadil, 2026-12-29) ----
 // No subcommands. The panel shows manual (hand-picked, prioritised)
 // examples first, then the auto sample, with Add (modal), Remove (select
 // menu of manual examples), and Refresh buttons. Everything ephemeral and
-// ManageGuild-gated at command, click, select, and modal submit.
+// locked to the SuperUser ONLY: direct user-ID comparison at command,
+// click, select, and modal submit. Deliberately NOT isSuperuser() from
+// access.js, which also passes the Assistant Hoster Manager role, and NOT
+// ManageGuild/Administrator — no admin other than the SuperUser gets in.
 const EXAMPLES_PREFIX = 'noam-examples:';
 const EXAMPLES_ACCENT = 0xea281b; // matches existing NR:R panels
 
 const commands = [
   new SlashCommandBuilder()
     .setName('noam-examples')
-    .setDescription('View and manage Noam AI style examples (admin panel).')
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setDescription('View and manage Noam AI style examples (SuperUser only).')
+    // Visibility only: Administrator keeps the command out of most
+    // pickers, but Discord cannot express a single user here, so
+    // admins/owner may still see it — the runtime ID check below is
+    // the real gate and denies everyone except the SuperUser.
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addStringOption(o => o.setName('sample_question')
       .setDescription('Optional: preview the auto examples for this question.')
       .setRequired(false).setMaxLength(300)),
 ];
 
-function isExamplesAdmin(interaction) {
+function isExamplesSuperUser(interaction) {
   return Boolean(interaction.guildId === config.guildId
-    && interaction.memberPermissions?.has?.(PermissionFlagsBits.ManageGuild));
+    && interaction.user.id === SUPERUSER_ID);
 }
 
 async function buildExamplesPanel(sampleQuestion = '') {
@@ -101,9 +109,9 @@ async function handleExamplesInteraction(interaction) {
   const customId = interaction.customId || '';
   const isComponent = customId.startsWith(EXAMPLES_PREFIX);
   if (!isCommand && !isComponent) return false;
-  if (!isExamplesAdmin(interaction)) {
+  if (!isExamplesSuperUser(interaction)) {
     await interaction.reply({
-      content: 'You need Manage Server permission to use the Noam examples panel.',
+      content: '❌ Only the NRR Bot SuperUser can use this.',
       ephemeral: true, allowedMentions: { parse: [] },
     }).catch(() => {});
     return true;
@@ -530,4 +538,4 @@ async function handleMessageUpdate(oldMessage,newMessage){
   if(!newMessage?.id) return;
   await collector.handleMessageUpdate(oldMessage,newMessage).catch(error=>console.error('[NoamAI] Edited-message sync failed:',error?.message||error));
 }
-module.exports={migrate,handleMessage,handleMessageDelete,handleMessageUpdate,commands,handleExamplesInteraction};
+module.exports={migrate,handleMessage,handleMessageDelete,handleMessageUpdate,commands,handleExamplesInteraction,isExamplesSuperUser};
