@@ -38,21 +38,19 @@ async function getTopCurrentMembers(guild, limit = 50) {
     [guild.id, new Date(ARCHIVE_YEAR_START).toISOString(), new Date(ARCHIVE_YEAR_END).toISOString()]
   );
   const winners = [];
-  for (let offset = 0; offset < result.rows.length && winners.length < limit; offset += 100) {
-    const rows = result.rows.slice(offset, offset + 100);
-    const members = await guild.members.fetch({ user: rows.map(row => String(row.author_id)) }).catch(() => null);
-    for (const row of rows) {
-      const member = members?.get?.(String(row.author_id)) || guild.members.cache.get(String(row.author_id));
-      if (!member || member.user?.bot) continue;
-      winners.push({
-        rank: winners.length + 1,
-        userId: String(row.author_id),
-        username: member.displayName || row.author_name || member.user.username,
-        messageCount: Number(row.message_count),
-        member,
-      });
-      if (winners.length === limit) break;
-    }
+  for (const row of result.rows) {
+    if (winners.length >= limit) break;
+    const userId = String(row.author_id);
+    let member = guild.members.cache.get(userId);
+    if (!member) member = await guild.members.fetch({ user: userId }).catch(() => null);
+    if (!member || member.user?.bot) continue;
+    winners.push({
+      rank: winners.length + 1,
+      userId,
+      username: member.displayName || row.author_name || member.user.username,
+      messageCount: Number(row.message_count),
+      member,
+    });
   }
   return winners;
 }
