@@ -21,6 +21,6 @@ function serializeMessage(message) {
   edited_at:message.editedTimestamp?new Date(message.editedTimestamp).toISOString():null};
 }
 const CSV_COLUMNS=['message_id','created_at','channel_id','channel_name','author_id','author_name','content','reply_to_message_id','attachment_count','message_url'];
-function csvCell(v){const s=v==null?'':String(v);return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;}
-function toCsv(rows){return [CSV_COLUMNS.join(','),...rows.map(r=>CSV_COLUMNS.map(k=>csvCell(r[k])).join(','))].join('\r\n');}
+function csvCell(v){const value=v==null?'':String(v);const needsQuotes=value.includes(',')||value.includes('"')||value.includes(String.fromCharCode(13))||value.includes(String.fromCharCode(10));return needsQuotes?'"'+value.replace(/"/g,'""')+'"':value;}
+function toCsv(rows){return [CSV_COLUMNS.join(','),...rows.map(r=>CSV_COLUMNS.map(k=>csvCell(r[k])).join(','))].join(String.fromCharCode(13,10));}
 module.exports={isWithinWindow,isPublicTextChannel,serializeMessage,toCsv,csvCell};

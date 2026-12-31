@@ -1,6 +1,8 @@
 'use strict';
 const db=require('../db');
 async function migrate(){await db.query(
+ 'CREATE TABLE IF NOT EXISTS nrr_recap_2026_scan_lock (id SMALLINT PRIMARY KEY CHECK (id=1), token TEXT, lease_until TIMESTAMPTZ);'+
+ 'INSERT INTO nrr_recap_2026_scan_lock(id,token,lease_until) VALUES(1,NULL,NOW()) ON CONFLICT(id) DO NOTHING;'+
  'CREATE TABLE IF NOT EXISTS nrr_recap_2026_messages (message_id TEXT PRIMARY KEY,guild_id TEXT NOT NULL,channel_id TEXT NOT NULL,channel_name TEXT NOT NULL,author_id TEXT NOT NULL,author_name TEXT NOT NULL,content TEXT NOT NULL DEFAULT \'\',reply_to_message_id TEXT,attachment_count INTEGER NOT NULL DEFAULT 0,message_url TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL,edited_at TIMESTAMPTZ,collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW());'+
  'CREATE INDEX IF NOT EXISTS idx_nrr_recap_2026_date ON nrr_recap_2026_messages(guild_id,created_at,message_id);'+
  'CREATE TABLE IF NOT EXISTS nrr_recap_2026_selected_channels (guild_id TEXT NOT NULL,channel_id TEXT NOT NULL,channel_name TEXT NOT NULL,selected_by TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(guild_id,channel_id));'+
@@ -8,9 +10,12 @@ async function migrate(){await db.query(
 );}
 async function getSelected(g){const r=await db.query('SELECT channel_id,channel_name FROM nrr_recap_2026_selected_channels WHERE guild_id=$1 ORDER BY channel_name',[g]);return r.rows;}
 async function saveSelected(g,channels,u){
- await db.query('DELETE FROM nrr_recap_2026_selected_channels WHERE guild_id=$1',[g]);
- for(const c of channels) await db.query('INSERT INTO nrr_recap_2026_selected_channels(guild_id,channel_id,channel_name,selected_by) VALUES($1,$2,$3,$4)',[g,c.id,c.name,u]);
+ const payload=channels.map(c=>({channel_id:c.id,channel_name:c.name}));
+ await db.query('WITH removed AS (DELETE FROM nrr_recap_2026_selected_channels WHERE guild_id=$1) INSERT INTO nrr_recap_2026_selected_channels(guild_id,channel_id,channel_name,selected_by) SELECT $1,x.channel_id,x.channel_name,$3 FROM jsonb_to_recordset($2::jsonb) AS x(channel_id TEXT,channel_name TEXT)',[g,JSON.stringify(payload),u]);
 }
+async function acquireScanLease(token){const r=await db.query(`UPDATE nrr_recap_2026_scan_lock SET token=$1,lease_until=NOW()+INTERVAL '90 seconds' WHERE id=1 AND (token IS NULL OR lease_until < NOW()) RETURNING token`,[token]);return r.rowCount===1;}
+async function renewScanLease(token){const r=await db.query(`UPDATE nrr_recap_2026_scan_lock SET lease_until=NOW()+INTERVAL '90 seconds' WHERE id=1 AND token=$1 RETURNING token`,[token]);return r.rowCount===1;}
+async function releaseScanLease(token){await db.query('UPDATE nrr_recap_2026_scan_lock SET token=NULL,lease_until=NOW() WHERE id=1 AND token=$1',[token]);}
 async function getChannelProgress(g,c){const r=await db.query('SELECT * FROM nrr_recap_2026_progress WHERE guild_id=$1 AND channel_id=$2',[g,c]);return r.rows[0]||null;}
 async function setChannelStatus(g,c,n,s,u,e=null){await db.query('INSERT INTO nrr_recap_2026_progress(guild_id,channel_id,channel_name,status,started_by,last_error,updated_at,completed_at) VALUES($1,$2,$3,$4,$5,$6,NOW(),CASE WHEN $4=\'completed\' THEN NOW() ELSE NULL END) ON CONFLICT(guild_id,channel_id) DO UPDATE SET channel_name=EXCLUDED.channel_name,status=EXCLUDED.status,started_by=COALESCE(EXCLUDED.started_by,nrr_recap_2026_progress.started_by),last_error=EXCLUDED.last_error,updated_at=NOW(),completed_at=CASE WHEN EXCLUDED.status=\'completed\' THEN NOW() ELSE NULL END',[g,c,n,s,u,e]);}
 async function storePage(g,c,n,rows,cursor,scanned,status,user){
@@ -21,4 +26,4 @@ async function getProgress(g){const r=await db.query('SELECT s.channel_id,s.chan
 async function getMessages(g,m,limit=12001){const p=[g];let where='';if(m){p.push(new Date(Date.UTC(2026,m-1,1)).toISOString(),new Date(Date.UTC(2026,m,1)).toISOString());where=' AND created_at >= $2 AND created_at < $3';}p.push(limit);const r=await db.query('SELECT message_id,guild_id,channel_id,channel_name,author_id,author_name,content,reply_to_message_id,attachment_count,message_url,created_at,edited_at FROM nrr_recap_2026_messages WHERE guild_id=$1'+where+' ORDER BY created_at,message_id LIMIT $'+p.length,p);return r.rows;}
 async function deleteMessage(g,m){await db.query('DELETE FROM nrr_recap_2026_messages WHERE guild_id=$1 AND message_id=$2',[g,m]);}
 async function updateMessage(x){await db.query('UPDATE nrr_recap_2026_messages SET channel_name=$4,author_name=$6,content=$7,reply_to_message_id=$8,attachment_count=$9,message_url=$10,edited_at=$11 WHERE message_id=$1 AND guild_id=$2 AND channel_id=$3 AND author_id=$5',[x.message_id,x.guild_id,x.channel_id,x.channel_name,x.author_id,x.author_name,x.content,x.reply_to_message_id,x.attachment_count,x.message_url,x.edited_at]);}
-module.exports={migrate,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,getMessages,deleteMessage,updateMessage};
+module.exports={migrate,acquireScanLease,renewScanLease,releaseScanLease,getSelected,saveSelected,getChannelProgress,setChannelStatus,storePage,getProgress,getMessages,deleteMessage,updateMessage};

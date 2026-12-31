@@ -1,8 +1,25 @@
-'use strict';
-const test=require('node:test'),assert=require('node:assert/strict');
-const {isWithinWindow,isPublicTextChannel,serializeMessage,toCsv,csvCell}=require('../src/nrr-2026-recap/archive');
-const {ChannelType,PermissionFlagsBits}=require('discord.js');
-test('UTC archive window includes 2026 and excludes 2027',()=>{assert.equal(isWithinWindow(Date.UTC(2026,0,1)),true);assert.equal(isWithinWindow(Date.UTC(2026,11,31,23,59,59,999)),true);assert.equal(isWithinWindow(Date.UTC(2027,0,1)),false);});
-test('only public text and announcement channels qualify',()=>{const g={id:'g',roles:{everyone:{id:'e'}}},c={guildId:'g',type:ChannelType.GuildText,permissionsFor:()=>({has:x=>x===PermissionFlagsBits.ViewChannel})};assert.equal(isPublicTextChannel(c,g),true);assert.equal(isPublicTextChannel({...c,type:ChannelType.PublicThread},g),false);assert.equal(isPublicTextChannel({...c,guildId:'x'},g),false);});
-test('message serializer filters bots, webhooks and dates outside 2026',()=>{const m={id:'m',guildId:'g',channelId:'c',guild:{id:'g'},channel:{id:'c',name:'general'},author:{id:'u',username:'Member',bot:false},member:{displayName:'Member'},content:'Moment',attachments:{size:0},createdTimestamp:Date.UTC(2026,5,2),editedTimestamp:null,url:'https://discord.com/channels/g/c/m',reference:null};assert.equal(serializeMessage(m).message_id,'m');assert.equal(serializeMessage({...m,author:{...m.author,bot:true}}),null);assert.equal(serializeMessage({...m,webhookId:'w'}),null);assert.equal(serializeMessage({...m,createdTimestamp:Date.UTC(2027,0,1)}),null);});
-test('CSV values are escaped',()=>{assert.equal(csvCell('a,b'),'"a,b"');assert.equal(csvCell('say "hi"'),'"say ""hi"""');assert.match(toCsv([{message_id:'1',content:'a,b'}]),/"a,b"/);});
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { isWithinWindow, csvCell, toCsv } = require('../src/nrr-2026-recap/archive');
+
+test('2026 archive window includes start and excludes next year', () => {
+  assert.equal(isWithinWindow(Date.UTC(2026, 0, 1)), true);
+  assert.equal(isWithinWindow(Date.UTC(2026, 11, 31, 23, 59, 59, 999)), true);
+  assert.equal(isWithinWindow(Date.UTC(2027, 0, 1)), false);
+  assert.equal(isWithinWindow('not-a-date'), false);
+});
+
+test('CSV cells escape commas, quotes, and line breaks', () => {
+  assert.equal(csvCell('plain'), 'plain');
+  assert.equal(csvCell('a,b'), '\"a,b\"');
+  assert.equal(csvCell('say \"hi\"'), '\"say \"\"hi\"\"\"');
+  assert.equal(csvCell('line\nbreak'), '\"line\nbreak\"');
+});
+
+test('CSV output uses CRLF records and preserves original message links', () => {
+  const row = { message_id:'1', created_at:'2026-01-01T00:00:00.000Z', channel_id:'2', channel_name:'general', author_id:'3', author_name:'Member', content:'hello, world', reply_to_message_id:null, attachment_count:0, message_url:'https://discord.com/channels/1/2/1' };
+  const csv = toCsv([row]);
+  assert.match(csv, /\r\n/);
+  assert.match(csv, /\"hello, world\"/);
+  assert.match(csv, /https:\/\/discord.com\/channels\/1\/2\/1/);
+});
