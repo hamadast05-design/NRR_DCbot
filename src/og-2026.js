@@ -44,9 +44,14 @@ function previewEmbed(winners) {
 
 async function preparePreview(interaction) {
   const yearClosed = isYearClosed();
-  await interaction.deferReply({ ephemeral: true });
+  await interaction.deferReply();
   try {
-    const scan = await collector.scanGuild(interaction.guild);
+    const scan = await collector.scanGuild(interaction.guild, async progress => {
+      await interaction.editReply({
+        content: `🔎 **2026 OG scan in progress** — ${progress.completed}/${progress.total} eligible channels completed. Currently scanning **#${progress.channelName}** (${progress.pages.toLocaleString('en-US')} pages read in this channel). This message will update as the scan advances.`,
+        embeds: [], components: [],
+      }).catch(() => {});
+    });
     // An early scan is a useful pre-scan only. Reset channel cursors so the
     // post-midnight run rescans from newest messages and includes the final hour.
     if (!yearClosed) await collector.prepareForFinalPass(interaction.guild.id);
@@ -66,7 +71,7 @@ async function preparePreview(interaction) {
     );
     return interaction.editReply({
       content: yearClosed
-        ? `Independent OG scan completed across **${scan.channels}** eligible channels. This ranking does not use the recap archive. Review the private final ranking before awarding the role.`
+        ? `Independent OG scan completed across **${scan.channels}** eligible channels. This ranking does not use the recap archive. Review the final ranking below before awarding the role.`
         : `✅ Early OG pre-scan completed across **${scan.channels}** eligible channels. This is a preliminary ranking only; the channel cursors have been reset so running /og-2026 again after midnight KSA will capture the remaining messages and produce the final ranking. No role can be awarded yet.`,
       embeds: [previewEmbed(winners)],
       components: yearClosed ? [row] : [],
