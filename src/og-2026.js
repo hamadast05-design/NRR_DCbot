@@ -43,16 +43,13 @@ function previewEmbed(winners) {
 }
 
 async function preparePreview(interaction) {
-  if (!isYearClosed()) {
-    return interaction.reply({
-      content: '⏳ The 2026 window is still open. The final ranking becomes available when December 31 ends in Saudi Arabia (12:00 AM KSA, January 1).',
-      ephemeral: true,
-    });
-  }
-
+  const yearClosed = isYearClosed();
   await interaction.deferReply({ ephemeral: true });
   try {
     const scan = await collector.scanGuild(interaction.guild);
+    // An early scan is a useful pre-scan only. Reset channel cursors so the
+    // post-midnight run rescans from newest messages and includes the final hour.
+    if (!yearClosed) await collector.prepareForFinalPass(interaction.guild.id);
     const winners = await getTopCurrentMembers(interaction.guild);
     if (winners.length !== 50) {
       return interaction.editReply({
@@ -68,9 +65,11 @@ async function preparePreview(interaction) {
         .setStyle(ButtonStyle.Success)
     );
     return interaction.editReply({
-      content: `Independent OG scan completed across **${scan.channels}** eligible channels. This ranking does not use the recap archive. Review the private ranking before awarding the role.`,
+      content: yearClosed
+        ? `Independent OG scan completed across **${scan.channels}** eligible channels. This ranking does not use the recap archive. Review the private final ranking before awarding the role.`
+        : `✅ Early OG pre-scan completed across **${scan.channels}** eligible channels. This is a preliminary ranking only; the channel cursors have been reset so running /og-2026 again after midnight KSA will capture the remaining messages and produce the final ranking. No role can be awarded yet.`,
       embeds: [previewEmbed(winners)],
-      components: [row],
+      components: yearClosed ? [row] : [],
       allowedMentions: { parse: [] },
     });
   } catch (error) {
