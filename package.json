@@ -18,6 +18,7 @@
     "a-set-of-english-words": "^1.0.0",
     "rss-parser": "^3.13.0",
     "sharp": "^0.33.5",
-    "archiver": "^7.0.1"
+    "archiver": "^7.0.1",
+    "@discordjs/formatters": "^0.6.2"
   }
 }
