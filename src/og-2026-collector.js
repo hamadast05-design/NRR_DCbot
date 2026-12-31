@@ -89,7 +89,7 @@ async function scanGuild(guild, onProgress) {
   let skipped = 0;
   for (const channel of eligible) {
     try {
-      const result = await scanChannel(guild, channel, onProgress);
+      const result = await scanChannel(guild, channel, onProgress ? progress => onProgress({ ...progress, completed, total: eligible.length }) : undefined);
       if (result.skipped) skipped += 1;
       else completed += 1;
       if (onProgress) await onProgress({ channelName: channel.name, pages: result.pages || 0, completed, total: eligible.length });
