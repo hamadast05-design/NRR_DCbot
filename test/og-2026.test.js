@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isYearClosed, YEAR_END, ROLE_ID } = require('../src/og-2026');
+const { isYearClosed, YEAR_END, ROLE_ID } = require('../src/og-2026-logic');
 
 test('2026 OG ranking stays closed until the UTC year boundary', () => {
   assert.equal(isYearClosed(YEAR_END - 1), false);
