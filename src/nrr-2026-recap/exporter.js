@@ -53,6 +53,7 @@ async function writeBoundedVolumes(rows, dir, metadata, state) {
     return;
   }
   await fsp.unlink(filePath);
+  state.nextPart = partNumber;
   if (rows.length <= 1) {
     throw new Error('A single archived message exceeds the safe Discord ZIP attachment limit.');
   }
