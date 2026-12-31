@@ -10,8 +10,14 @@ async function migrate(){await db.query(
 );}
 async function getSelected(g){const r=await db.query('SELECT channel_id,channel_name FROM nrr_recap_2026_selected_channels WHERE guild_id=$1 ORDER BY channel_name',[g]);return r.rows;}
 async function saveSelected(g,channels,u){
- const payload=channels.map(c=>({channel_id:c.id,channel_name:c.name}));
- await db.query('WITH removed AS (DELETE FROM nrr_recap_2026_selected_channels WHERE guild_id=$1) INSERT INTO nrr_recap_2026_selected_channels(guild_id,channel_id,channel_name,selected_by) SELECT $1,x.channel_id,x.channel_name,$3 FROM jsonb_to_recordset($2::jsonb) AS x(channel_id TEXT,channel_name TEXT)',[g,JSON.stringify(payload),u]);
+ const uniqueChannels=[...new Map(channels.map(c=>[c.id,c])).values()];
+ const payload=uniqueChannels.map(c=>({channel_id:c.id,channel_name:c.name}));
+ await db.withTransaction(async client=>{
+  await client.query('DELETE FROM nrr_recap_2026_selected_channels WHERE guild_id=$1',[g]);
+  if(payload.length){
+   await client.query('INSERT INTO nrr_recap_2026_selected_channels(guild_id,channel_id,channel_name,selected_by) SELECT $1,x.channel_id,x.channel_name,$3 FROM jsonb_to_recordset($2::jsonb) AS x(channel_id TEXT,channel_name TEXT)',[g,JSON.stringify(payload),u]);
+  }
+ });
 }
 async function acquireScanLease(token){const r=await db.query(`UPDATE nrr_recap_2026_scan_lock SET token=$1,lease_until=NOW()+INTERVAL '90 seconds' WHERE id=1 AND (token IS NULL OR lease_until < NOW()) RETURNING token`,[token]);return r.rowCount===1;}
 async function renewScanLease(token){const r=await db.query(`UPDATE nrr_recap_2026_scan_lock SET lease_until=NOW()+INTERVAL '90 seconds' WHERE id=1 AND token=$1 RETURNING token`,[token]);return r.rowCount===1;}
