@@ -16,7 +16,7 @@ async function ensureTables() {
   );
 }
 
-async function scanChannel(guild, channel) {
+async function scanChannel(guild, channel, onProgress) {
   const botMember = guild.members.me || await guild.members.fetchMe();
   const permissions = channel.permissionsFor(botMember);
   if (!permissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) return { skipped: true };
@@ -29,8 +29,10 @@ async function scanChannel(guild, channel) {
 
   let before = previous.rows[0]?.cursor_id || undefined;
   let scanned = 0;
+  let pages = 0;
   while (true) {
     const page = await channel.messages.fetch({ limit: PAGE_SIZE, ...(before ? { before } : {}) });
+    pages += 1;
     if (!page.size) {
       await db.query(
         'INSERT INTO nrr_og_2026_channel_progress(guild_id,channel_id,channel_name,status,cursor_id,scanned_count,updated_at) VALUES($1,$2,$3,\'completed\',$4,$5,NOW()) ON CONFLICT(guild_id,channel_id) DO UPDATE SET status=\'completed\',cursor_id=EXCLUDED.cursor_id,scanned_count=nrr_og_2026_channel_progress.scanned_count+EXCLUDED.scanned_count,updated_at=NOW()',
@@ -69,12 +71,13 @@ async function scanChannel(guild, channel) {
       [guild.id, channel.id, channel.name, finished ? 'completed' : 'scanning', before, scanned]
     );
     scanned = 0;
-    if (finished) return { completed: true };
+    if (finished) return { completed: true, pages };
+    if (onProgress) await onProgress({ channelName: channel.name, pages });
     await new Promise(resolve => setTimeout(resolve, PAGE_DELAY_MS));
   }
 }
 
-async function scanGuild(guild) {
+async function scanGuild(guild, onProgress) {
   await ensureTables();
   const channels = await guild.channels.fetch();
   const eligible = [...channels.values()].filter(channel =>
@@ -86,9 +89,10 @@ async function scanGuild(guild) {
   let skipped = 0;
   for (const channel of eligible) {
     try {
-      const result = await scanChannel(guild, channel);
+      const result = await scanChannel(guild, channel, onProgress);
       if (result.skipped) skipped += 1;
       else completed += 1;
+      if (onProgress) await onProgress({ channelName: channel.name, pages: result.pages || 0, completed, total: eligible.length });
     } catch (error) {
       await db.query(
         'INSERT INTO nrr_og_2026_channel_progress(guild_id,channel_id,channel_name,status,last_error,updated_at) VALUES($1,$2,$3,\'error\',$4,NOW()) ON CONFLICT(guild_id,channel_id) DO UPDATE SET status=\'error\',last_error=EXCLUDED.last_error,updated_at=NOW()',
