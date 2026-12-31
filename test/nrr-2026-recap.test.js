@@ -1,0 +1,8 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {isWithinWindow,isPublicTextChannel,serializeMessage,toCsv,csvCell}=require('../src/nrr-2026-recap/archive');
+const {ChannelType,PermissionFlagsBits}=require('discord.js');
+test('UTC archive window includes 2026 and excludes 2027',()=>{assert.equal(isWithinWindow(Date.UTC(2026,0,1)),true);assert.equal(isWithinWindow(Date.UTC(2026,11,31,23,59,59,999)),true);assert.equal(isWithinWindow(Date.UTC(2027,0,1)),false);});
+test('only public text and announcement channels qualify',()=>{const g={id:'g',roles:{everyone:{id:'e'}}},c={guildId:'g',type:ChannelType.GuildText,permissionsFor:()=>({has:x=>x===PermissionFlagsBits.ViewChannel})};assert.equal(isPublicTextChannel(c,g),true);assert.equal(isPublicTextChannel({...c,type:ChannelType.PublicThread},g),false);assert.equal(isPublicTextChannel({...c,guildId:'x'},g),false);});
+test('message serializer filters bots, webhooks and dates outside 2026',()=>{const m={id:'m',guildId:'g',channelId:'c',guild:{id:'g'},channel:{id:'c',name:'general'},author:{id:'u',username:'Member',bot:false},member:{displayName:'Member'},content:'Moment',attachments:{size:0},createdTimestamp:Date.UTC(2026,5,2),editedTimestamp:null,url:'https://discord.com/channels/g/c/m',reference:null};assert.equal(serializeMessage(m).message_id,'m');assert.equal(serializeMessage({...m,author:{...m.author,bot:true}}),null);assert.equal(serializeMessage({...m,webhookId:'w'}),null);assert.equal(serializeMessage({...m,createdTimestamp:Date.UTC(2027,0,1)}),null);});
+test('CSV values are escaped',()=>{assert.equal(csvCell('a,b'),'"a,b"');assert.equal(csvCell('say "hi"'),'"say ""hi"""');assert.match(toCsv([{message_id:'1',content:'a,b'}]),/"a,b"/);});
