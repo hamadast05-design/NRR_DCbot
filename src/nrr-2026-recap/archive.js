@@ -1,12 +1,13 @@
 'use strict';
 const { ChannelType, PermissionFlagsBits } = require('discord.js');
+const VERIFIED_ROLE_ID = '1422995711359848602';
 function isWithinWindow(timestamp) {
  const n=Number(timestamp); return Number.isFinite(n)&&n>=Date.UTC(2026,0,1)&&n<Date.UTC(2027,0,1);
 }
 function isPublicTextChannel(channel,guild) {
  return Boolean(channel&&guild&&channel.guildId===guild.id&&
   [ChannelType.GuildText,ChannelType.GuildAnnouncement].includes(channel.type)&&
-  channel.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel));
+  channel.permissionsFor(VERIFIED_ROLE_ID)?.has(PermissionFlagsBits.ViewChannel));
 }
 function serializeMessage(message) {
  if(!message?.id||!message.guild||!message.channel||!message.author||message.author.bot||message.webhookId||!isWithinWindow(message.createdTimestamp)) return null;
