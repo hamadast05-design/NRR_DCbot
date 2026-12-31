@@ -1,10 +1,10 @@
 'use strict';
 const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,ChannelSelectMenuBuilder,StringSelectMenuBuilder,ChannelType,PermissionFlagsBits,AttachmentBuilder}=require('discord.js');
 const {config}=require('../config'), db=require('./database'), a=require('./archive');
-const {isSuperuser}=require('../access');
+const {SUPERUSER_ID}=require('../access');
 const PREFIX='nrrrecap2026'; let running=false;
 const commands=[new SlashCommandBuilder().setName('recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)];
-function admin(i){return i.guildId===config.guildId&&isSuperuser(i.user?.id);}
+function admin(i){return i.guildId===config.guildId&&i.user?.id===SUPERUSER_ID;}
 function rows(){return [
  new ActionRowBuilder().addComponents(new ChannelSelectMenuBuilder().setCustomId(PREFIX+':channels').setPlaceholder('Select public channels to archive').setChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(25)),
  new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(PREFIX+':start').setLabel('Start / Resume Scan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId(PREFIX+':status').setLabel('Refresh Status').setStyle(ButtonStyle.Secondary),new ButtonBuilder().setCustomId(PREFIX+':export').setLabel('Export Archive').setStyle(ButtonStyle.Primary)),
