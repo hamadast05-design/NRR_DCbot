@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isWithinWindow, csvCell, toCsv } = require('../src/nrr-2026-recap/archive');
+const { isWithinWindow, isPublicTextChannel, serializeMessage, csvCell, toCsv } = require('../src/nrr-2026-recap/archive');
 
 test('2026 archive window includes start and excludes next year', () => {
   assert.equal(isWithinWindow(Date.UTC(2026, 0, 1)), true);
@@ -22,4 +22,16 @@ test('CSV output uses CRLF records and preserves original message links', () => 
   assert.match(csv, /\r\n/);
   assert.match(csv, /\"hello, world\"/);
   assert.match(csv, /https:\/\/discord.com\/channels\/1\/2\/1/);
+});
+
+
+test('serialization filters bots and out-of-window messages; channel validation rejects private channels', () => {
+  const guild = { id: '1', roles: { everyone: { id: 'everyone' } } };
+  const channel = { id: '2', guildId: '1', type: 0, name: 'general', permissionsFor: () => ({ has: () => true }) };
+  const base = { id: '10', guild, guildId: '1', channel, channelId: '2', author: { id: '3', username: 'Member', bot: false }, member: { displayName: 'Member' }, content: 'A real public moment', attachments: { size: 0 }, createdTimestamp: Date.UTC(2026, 5, 1), url: 'https://discord.com/channels/1/2/10' };
+  assert.equal(serializeMessage(base).content, 'A real public moment');
+  assert.equal(serializeMessage({ ...base, author: { ...base.author, bot: true } }), null);
+  assert.equal(serializeMessage({ ...base, createdTimestamp: Date.UTC(2025, 11, 31) }), null);
+  const privateChannel = { ...channel, permissionsFor: () => ({ has: () => false }) };
+  assert.equal(isPublicTextChannel(privateChannel, guild), false);
 });
