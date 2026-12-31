@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/index.js",
     "deploy:commands": "node src/deploy-commands.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "prestart": "node -e \"require('fs').rmSync('node_modules/@discordjs/formatters', { recursive: true, force: true })\" && npm install --no-save --prefer-online @discordjs/formatters@0.6.2"
   },
   "engines": {
     "node": ">=20"
