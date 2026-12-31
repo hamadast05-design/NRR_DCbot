@@ -60,11 +60,17 @@ test('OG ranking counts saved recap messages and filters to current non-bot memb
     ['user-2', { id: 'user-2', displayName: 'Beta current', user: { username: 'beta', bot: false } }],
     ['bot-1', { id: 'bot-1', displayName: 'Bot', user: { username: 'bot', bot: true } }],
   ]);
+  const fetchedIds = [];
   const guild = {
     id: 'guild-1',
     members: {
-      cache: membersById,
-      fetch: async () => membersById,
+      cache: new Map(),
+      fetch: async ({ user }) => {
+        fetchedIds.push(user);
+        const member = membersById.get(user);
+        if (!member) throw new Error('Unknown member');
+        return member;
+      },
     },
   };
   try {
@@ -80,6 +86,7 @@ test('OG ranking counts saved recap messages and filters to current non-bot memb
       ['user-1', 125],
       ['user-2', 90],
     ]);
+    assert.deepEqual(fetchedIds, ['user-1', 'user-2', 'user-3', 'bot-1']);
   } finally {
     db.query = originalQuery;
   }
