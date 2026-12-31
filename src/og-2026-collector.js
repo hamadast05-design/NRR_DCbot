@@ -108,6 +108,14 @@ async function scanGuild(guild) {
   return { channels: eligible.length, skipped, ...counts };
 }
 
+async function prepareForFinalPass(guildId) {
+  await ensureTables();
+  await db.query(
+    'UPDATE nrr_og_2026_channel_progress SET status=\'pending\',cursor_id=NULL,scanned_count=0,last_error=NULL,updated_at=NOW() WHERE guild_id=$1',
+    [guildId]
+  );
+}
+
 async function getTopCurrentMembers(guild, limit = 50) {
   await ensureTables();
   const result = await db.query(
@@ -134,4 +142,4 @@ async function getTopCurrentMembers(guild, limit = 50) {
   return winners;
 }
 
-module.exports = { ensureTables, scanGuild, getTopCurrentMembers };
+module.exports = { ensureTables, scanGuild, prepareForFinalPass, getTopCurrentMembers };
