@@ -13,6 +13,23 @@ async function query(text, params) {
   return pool.query(text, params);
 }
 
+async function withTransaction(callback) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await callback(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(rollbackError => {
+      console.error('Database transaction rollback failed:', rollbackError);
+    });
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function migrate() {
   await query(`
     CREATE TABLE IF NOT EXISTS santa_custom_gifts (
@@ -877,6 +894,7 @@ async function close() {
 
 module.exports = {
   query,
+  withTransaction,
   migrate,
   close,
   getSantaGifts,
