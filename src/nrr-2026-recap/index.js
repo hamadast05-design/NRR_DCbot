@@ -1,9 +1,10 @@
 'use strict';
 const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,ChannelSelectMenuBuilder,StringSelectMenuBuilder,ChannelType,PermissionFlagsBits,AttachmentBuilder}=require('discord.js');
 const {config}=require('../config'), db=require('./database'), a=require('./archive');
+const {isSuperuser}=require('../access');
 const PREFIX='nrrrecap2026'; let running=false;
-const commands=[new SlashCommandBuilder().setName('nrr-recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)];
-function admin(i){return i.guildId===config.guildId&&i.memberPermissions?.has(PermissionFlagsBits.ManageGuild);}
+const commands=[new SlashCommandBuilder().setName('recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)];
+function admin(i){return i.guildId===config.guildId&&isSuperuser(i.user?.id);}
 function rows(){return [
  new ActionRowBuilder().addComponents(new ChannelSelectMenuBuilder().setCustomId(PREFIX+':channels').setPlaceholder('Select public channels to archive').setChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(25)),
  new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(PREFIX+':start').setLabel('Start / Resume Scan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId(PREFIX+':status').setLabel('Refresh Status').setStyle(ButtonStyle.Secondary),new ButtonBuilder().setCustomId(PREFIX+':export').setLabel('Export Archive').setStyle(ButtonStyle.Primary)),
@@ -13,9 +14,9 @@ async function panel(g){const selected=await db.getSelected(g.id),progress=await
 async function scanChannel(g,c,u){const prev=await db.getChannelProgress(g.id,c.id);if(prev?.status==='completed')return;await db.setChannelStatus(g.id,c.id,c.name,'running',u);let cursor=prev?.cursor_id||null;while(true){const page=await c.messages.fetch({limit:100,...(cursor?{before:cursor}:{})});if(!page.size){await db.setChannelStatus(g.id,c.id,c.name,'completed',u);return;}const msgs=[...page.values()],oldest=msgs[msgs.length-1];if(!oldest?.id||(cursor&&oldest.id===cursor))throw Error('Discord pagination did not advance');const records=msgs.map(a.serializeMessage).filter(Boolean),done=Number(oldest.createdTimestamp)<Date.UTC(2026,0,1)||page.size<100;await db.storePage(g.id,c.id,c.name,records,oldest.id,page.size,done?'completed':'running',u);cursor=oldest.id;if(done)return;await new Promise(r=>setTimeout(r,250));}}
 async function scan(g,u){for(const item of await db.getSelected(g.id)){let c;try{c=await g.channels.fetch(item.channel_id);if(!a.isPublicTextChannel(c,g)){await db.setChannelStatus(g.id,item.channel_id,item.channel_name,'skipped',u,'Not a public text or announcement channel.');continue;}const me=g.members.me||await g.members.fetchMe(),p=c.permissionsFor(me);if(!p?.has(PermissionFlagsBits.ViewChannel)||!p?.has(PermissionFlagsBits.ReadMessageHistory)){await db.setChannelStatus(g.id,c.id,c.name,'skipped',u,'Missing read-history permissions.');continue;}await scanChannel(g,c,u);}catch(e){await db.setChannelStatus(g.id,item.channel_id,c?.name||item.channel_name,'error',u,String(e?.message||e).slice(0,300)).catch(()=>{});console.error('[NRRRecap2026]',e);}}}
 async function handleInteraction(i){
- if(i.isChatInputCommand?.()&&i.commandName==='nrr-recap-2026'){if(!admin(i))return i.reply({content:'Manage Server permission is required.',ephemeral:true});return i.reply({...await panel(i.guild),ephemeral:true});}
+ if(i.isChatInputCommand?.()&&i.commandName==='recap-2026'){if(!admin(i))return i.reply({content:'This command is unavailable.',ephemeral:true});return i.reply({...await panel(i.guild),ephemeral:true});}
  if(!(i.isButton?.()||i.isChannelSelectMenu?.()||i.isStringSelectMenu?.())||!i.customId?.startsWith(PREFIX+':'))return false;
- if(!admin(i))return i.reply({content:'Manage Server permission is required.',ephemeral:true});
+ if(!admin(i))return i.reply({content:'This control is unavailable.',ephemeral:true});
  const action=i.customId.slice(PREFIX.length+1);
  if(action==='channels'){await i.deferUpdate();const cs=[];for(const id of i.values){const c=await i.guild.channels.fetch(id).catch(()=>null);if(a.isPublicTextChannel(c,i.guild))cs.push(c);}await db.saveSelected(i.guildId,cs,i.user.id);return i.editReply(await panel(i.guild));}
  if(action==='start'){if(!(await db.getSelected(i.guildId)).length)return i.reply({content:'Select at least one public channel first.',ephemeral:true});if(running)return i.reply({content:'A scan is already running.',ephemeral:true});running=true;setImmediate(()=>scan(i.guild,i.user.id).catch(console.error).finally(()=>{running=false;}));await i.deferUpdate();return i.editReply(await panel(i.guild));}
