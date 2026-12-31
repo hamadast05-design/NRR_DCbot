@@ -3,7 +3,7 @@ const {SlashCommandBuilder,EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonSty
 const {config}=require('../config'), db=require('./database'), a=require('./archive');
 const {isSuperuser}=require('../access');
 const PREFIX='nrrrecap2026'; let running=false;
-const commands=[new SlashCommandBuilder().setName('recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)];
+const commands=[new SlashCommandBuilder().setName('recap-2026').setDescription('Open the NRR 2026 Recap archive dashboard.').setDefaultMemberPermissions(PermissionFlagsBits.Administrator)];
 function admin(i){return i.guildId===config.guildId&&isSuperuser(i.user?.id);}
 function rows(){return [
  new ActionRowBuilder().addComponents(new ChannelSelectMenuBuilder().setCustomId(PREFIX+':channels').setPlaceholder('Select public channels to archive').setChannelTypes(ChannelType.GuildText,ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(25)),
